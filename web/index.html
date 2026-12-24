@@ -3,18 +3,645 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>netbox 控制台</title>
+<meta name="color-scheme" content="light dark">
+<title>netbox 控制台 · 透明代理与组网管理</title>
 <style>
-body{font-family:system-ui,sans-serif;margin:2rem;line-height:1.5;color:#1f2937}
-pre{background:#f3f4f6;padding:1rem;border-radius:8px;overflow:auto}
+  :root {
+    --bg: #f5f7fb;
+    --card: #ffffff;
+    --card-soft: #f8fafc;
+    --text: #0f172a;
+    --muted: #64748b;
+    --border: #e2e8f0;
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
+    --primary-soft: #eff6ff;
+    --green: #15803d;
+    --green-bg: #dcfce7;
+    --amber: #b45309;
+    --amber-bg: #fef3c7;
+    --red: #b91c1c;
+    --red-bg: #fee2e2;
+    --blue: #1d4ed8;
+    --blue-bg: #dbeafe;
+    --gray: #475569;
+    --gray-bg: #f1f5f9;
+    --shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 4px 16px rgba(15, 23, 42, .04);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b1220;
+      --card: #111a2e;
+      --card-soft: #162138;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --border: #24324d;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --primary-soft: #172554;
+      --green: #4ade80;
+      --green-bg: rgba(34, 197, 94, .14);
+      --amber: #fbbf24;
+      --amber-bg: rgba(245, 158, 11, .15);
+      --red: #f87171;
+      --red-bg: rgba(239, 68, 68, .16);
+      --blue: #60a5fa;
+      --blue-bg: rgba(59, 130, 246, .18);
+      --gray: #cbd5e1;
+      --gray-bg: rgba(148, 163, 184, .14);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .25);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 20px 22px 44px; }
+  .topbar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+    padding: 16px 20px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow);
+    margin-bottom: 16px;
+  }
+  .brand { display: flex; align-items: center; gap: 13px; }
+  .logo {
+    width: 40px; height: 40px; border-radius: 11px; background: var(--primary); color: #fff;
+    display: flex; align-items: center; justify-content: center; flex: none;
+  }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .2px; display: flex; align-items: center; gap: 9px; }
+  .subtitle { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 600; line-height: 1.6; white-space: nowrap;
+  }
+  .pill-gray { background: var(--gray-bg); color: var(--gray); }
+  .pill-blue { background: var(--blue-bg); color: var(--blue); }
+  .pill-green { background: var(--green-bg); color: var(--green); }
+  .pill-amber { background: var(--amber-bg); color: var(--amber); }
+  .pill-red { background: var(--red-bg); color: var(--red); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
+  button, .btn {
+    appearance: none; border: 1px solid var(--border); background: var(--card); color: var(--text);
+    border-radius: 9px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none;
+    transition: background .15s, border-color .15s, opacity .15s;
+  }
+  button:hover, .btn:hover { border-color: var(--primary); color: var(--primary); }
+  button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: #fff; }
+  button.danger { color: var(--red); }
+  button.danger:hover { border-color: var(--red); background: var(--red-bg); }
+  button.small { padding: 4px 10px; font-size: 12px; border-radius: 7px; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; user-select: none; }
+  select, input[type="number"] {
+    background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; font-size: 13px; outline: none; min-width: 0;
+  }
+  select:focus, input[type="number"]:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+
+  .banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 11px 16px; border-radius: 11px; margin-bottom: 14px; font-size: 13px;
+    border: 1px solid; background: var(--red-bg); color: var(--red); border-color: transparent;
+  }
+  .banner.warn { background: var(--amber-bg); color: var(--amber); }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow);
+    padding: 18px 20px; margin-bottom: 16px;
+  }
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .kpi { margin-bottom: 0; }
+  .kpi-label { color: var(--muted); font-size: 12.5px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+  .kpi-main { font-size: 22px; font-weight: 700; margin: 8px 0 6px; display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  .kpi-sub { font-size: 12px; color: var(--muted); line-height: 1.65; overflow-wrap: anywhere; }
+  #sb-cfg-path { font-size: 11px; overflow-wrap: anywhere; }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+  .hash-btn {
+    padding: 1px 7px; font-family: var(--mono); font-size: 12px; background: var(--card-soft); font-weight: 500;
+  }
+  .sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  h2 { font-size: 15.5px; margin: 0; display: flex; align-items: center; gap: 8px; }
+  h2 .count { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .muted { color: var(--muted); }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 10px; }
+
+  .vpn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 13px; }
+  .vpn-card { background: var(--card-soft); border: 1px solid var(--border); border-radius: 12px; padding: 14px 15px; }
+  .vpn-card.dim { opacity: .78; }
+  .vpn-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .vpn-name { font-weight: 700; font-size: 14.5px; text-transform: capitalize; }
+  .kv { font-size: 12px; color: var(--muted); margin: 6px 0; display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: center; }
+  .detail { font-size: 12px; color: var(--muted); background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; margin-top: 8px; white-space: pre-wrap; word-break: break-word; max-height: 110px; overflow: auto; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-family: var(--mono); font-size: 11.5px; padding: 2px 8px; border-radius: 6px;
+    background: var(--card-soft); border: 1px solid var(--border); color: var(--text); word-break: break-all;
+  }
+  .chip.soft { font-family: inherit; background: var(--primary-soft); border-color: transparent; color: var(--primary); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; background: var(--card-soft); white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr:hover { background: var(--card-soft); }
+  .table-scroll { overflow-x: auto; }
+  .empty { padding: 22px 12px; text-align: center; color: var(--muted); font-size: 13px; }
+
+  .grid-2 { display: grid; grid-template-columns: 1.15fr .85fr; gap: 16px; }
+  .sub-title { font-size: 12.5px; font-weight: 700; color: var(--muted); margin: 12px 0 7px; }
+  .sub-title:first-child { margin-top: 0; }
+
+  .fwd-form { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding-top: 13px; margin-top: 13px; border-top: 1px dashed var(--border); }
+  .fwd-form input[type="number"] { width: 195px; }
+  .arrow { color: var(--muted); }
+
+  .links { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 12px; color: var(--muted); }
+  .links a { color: var(--primary); text-decoration: none; font-family: var(--mono); }
+
+  #toasts { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: flex; flex-direction: column; gap: 8px; max-width: min(440px, calc(100vw - 40px)); }
+  .toast {
+    background: var(--card); color: var(--text); border: 1px solid var(--border); border-left: 4px solid var(--primary);
+    border-radius: 10px; padding: 11px 14px; box-shadow: 0 8px 28px rgba(0,0,0,.16); font-size: 13px; word-break: break-word;
+  }
+  .toast.ok { border-left-color: var(--green); }
+  .toast.err { border-left-color: var(--red); }
+
+  [hidden] { display: none !important; }
+  @media (max-width: 980px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) {
+    .wrap { padding: 12px 12px 32px; }
+    .kpi-grid { grid-template-columns: 1fr; }
+    .fwd-form input[type="number"] { width: 100%; flex: 1 1 100%; }
+    .fwd-form select { flex: 1 1 100%; }
+    .fwd-form .arrow { display: none; }
+  }
 </style>
 </head>
 <body>
-<h1>netbox</h1>
-<p>管理服务运行中。完整 Web 控制台将在阶段 4 提供，当前可访问 <a href="/api/v1/status">/api/v1/status</a>。</p>
-<pre id="out">加载中…</pre>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>
+          <path d="M10 6.5h4M6.5 10v4M17.5 10v4M10 17.5h4"/>
+        </svg>
+      </div>
+      <div>
+        <h1>netbox 控制台 <span class="pill pill-blue" id="ver-pill">…</span></h1>
+        <div class="subtitle">容器内透明代理 · 多虚拟组网（Tailscale / WireGuard / EasyTier）· 反向端口映射</div>
+      </div>
+    </div>
+    <div class="controls">
+      <span class="pill pill-gray" id="conn-pill"><span class="dot"></span><span id="conn-text">连接中…</span></span>
+      <label class="check"><input type="checkbox" id="auto-refresh" checked> 自动刷新 (3s)</label>
+      <button type="button" id="refresh-btn" title="立即拉取最新状态">刷新状态</button>
+      <button type="button" class="primary" id="reconcile-btn" title="重新扫描 Netlink 网卡与组网贡献，重渲染配置并 sing-box check 后平滑热重载">立即同步并重载</button>
+    </div>
+  </header>
+
+  <div class="banner" id="conn-banner" hidden>
+    <span id="conn-banner-msg">无法连接 netboxd API，将在下一个周期自动重试。</span>
+    <span class="mono" id="conn-banner-err"></span>
+  </div>
+
+  <div class="banner warn" id="sb-err-banner" hidden>
+    <span><strong>sing-box 配置应用异常：</strong><span id="sb-err-msg"></span></span>
+    <span class="mono" id="sb-err-time"></span>
+  </div>
+
+  <!-- KPI 总览 -->
+  <section class="kpi-grid" aria-label="运行总览">
+    <div class="card kpi">
+      <div class="kpi-label"><span>sing-box 内核</span><span id="sb-badge"></span></div>
+      <div class="kpi-main" id="sb-main">—</div>
+      <div class="kpi-sub" id="sb-sub">—</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label"><span>配置与平滑热重载</span><span class="pill pill-gray" id="sb-ok-pill">—</span></div>
+      <div class="kpi-main" id="sb-reloads">—</div>
+      <div class="kpi-sub">
+        <div>配置 SHA256：<button type="button" class="hash-btn" id="hash-btn" title="点击复制完整配置哈希">—</button></div>
+        <div class="mono" id="sb-cfg-path" style="margin-top:3px">—</div>
+      </div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label"><span>netboxd 服务</span><span class="pill pill-gray" id="uptime-pill">运行中</span></div>
+      <div class="kpi-main" id="uptime-main" style="font-size:19px">—</div>
+      <div class="kpi-sub" id="dir-sub">—</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label"><span>分流与组网规模</span><span class="pill pill-gray">实时</span></div>
+      <div class="kpi-main" id="scale-main">—</div>
+      <div class="kpi-sub" id="scale-sub">—</div>
+    </div>
+  </section>
+
+  <!-- VPN 状态 -->
+  <section class="card" aria-labelledby="vpn-h">
+    <div class="sec-head">
+      <h2 id="vpn-h">组网适配器状态 <span class="count" id="vpn-count"></span></h2>
+      <span class="muted" style="font-size:12px">仅报告 netboxd 视角；宿主引流开关请用 <code class="mono">netbox status</code> 查看</span>
+    </div>
+    <div class="vpn-grid" id="vpn-grid"><div class="empty">正在加载组网状态…</div></div>
+  </section>
+
+  <!-- 反向端口映射 -->
+  <section class="card" aria-labelledby="fwd-h">
+    <div class="sec-head">
+      <h2 id="fwd-h">反向端口映射 <span class="count" id="fwd-count"></span></h2>
+      <span class="muted" style="font-size:12px">将容器组网接口上的监听端口转发回宿主机 hostAddress</span>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>协议</th><th>容器监听端口</th><th>转发目标</th><th>来源</th><th>活跃连接</th><th>累计连接</th><th>状态</th><th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="fwd-tbody"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
+      </table>
+    </div>
+    <form class="fwd-form" id="fwd-form">
+      <select name="protocol" id="fwd-proto" aria-label="协议">
+        <option value="tcp">TCP</option>
+        <option value="udp">UDP</option>
+      </select>
+      <input type="number" id="fwd-lp" min="1" max="65535" required placeholder="容器监听端口（如 2222）" aria-label="容器监听端口">
+      <span class="arrow">→</span>
+      <input type="number" id="fwd-hp" min="1" max="65535" required placeholder="宿主目标端口（如 22）" aria-label="宿主目标端口">
+      <button type="submit" class="primary" id="fwd-submit">添加动态映射</button>
+    </form>
+    <div class="hint">提示：动态映射持久化在 dataDir 下的 <code class="mono">reverse-forwards.json</code>（权限 0600），netboxd 重启后自动恢复。NixOS 声明式映射（来源 <code class="mono">nixos</code>）受保护不可在此删除；保留端口（代理/DNS/管理端口）禁止占用。`netbox off` 不影响反向映射。</div>
+  </section>
+
+  <!-- 分流与接口 -->
+  <div class="grid-2">
+    <section class="card" aria-labelledby="div-h">
+      <div class="sec-head">
+        <h2 id="div-h">直连网段与私有域名</h2>
+        <span class="muted" style="font-size:12px">自动排除默认路由 0.0.0.0/0 与 FakeIP 重叠段</span>
+      </div>
+      <div class="sub-title">sing-box 生效的 direct CIDR（ip_cidr 规则）</div>
+      <div class="chips" id="direct-cidrs"></div>
+      <div class="sub-title">私有域名（走 private DNS，不分配 FakeIP，并 direct 路由）</div>
+      <div class="chips" id="private-domains"></div>
+      <div class="sub-title">Netlink 汇总 CIDR（接口子网 + 学习路由）</div>
+      <div class="chips" id="net-cidrs"></div>
+    </section>
+
+    <section class="card" aria-labelledby="if-h">
+      <div class="sec-head">
+        <h2 id="if-h">Netlink 探测接口 <span class="count" id="if-count"></span></h2>
+        <span class="muted mono" id="net-updated" style="font-size:11px"></span>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>接口</th><th>状态</th><th>地址 / 网段</th><th>路由表</th></tr></thead>
+          <tbody id="if-tbody"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <footer class="links card" style="padding:12px 18px">
+    <span>API：</span>
+    <a href="/healthz" target="_blank" rel="noopener">/healthz</a>
+    <a href="/api/v1/status" target="_blank" rel="noopener">/api/v1/status</a>
+    <a href="/api/v1/networks" target="_blank" rel="noopener">/api/v1/networks</a>
+    <a href="/api/v1/vpn" target="_blank" rel="noopener">/api/v1/vpn</a>
+    <a href="/api/v1/forwards" target="_blank" rel="noopener">/api/v1/forwards</a>
+    <span style="margin-left:auto">CLI：<code class="mono">netbox on | off | status | reload | ui</code></span>
+  </footer>
+</div>
+
+<div id="toasts" aria-live="polite"></div>
+
 <script>
-fetch('/api/v1/status').then(r=>r.json()).then(j=>{document.getElementById('out').textContent=JSON.stringify(j,null,2);}).catch(e=>{document.getElementById('out').textContent=String(e);});
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { loading: false, busy: false, lastHash: "", lastStatus: null, timer: null };
+
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function list(v) { return Array.isArray(v) ? v : []; }
+
+  function fmtUptime(sec) {
+    sec = Math.max(0, Math.floor(Number(sec) || 0));
+    var d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600),
+        m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    if (d > 0) return d + " 天 " + h + " 小时";
+    if (h > 0) return h + " 小时 " + m + " 分";
+    if (m > 0) return m + " 分 " + s + " 秒";
+    return s + " 秒";
+  }
+  function fmtTime(ts) {
+    if (!ts || typeof ts !== "string" || ts.indexOf("0001-01-01") === 0) return "—";
+    var d = new Date(ts);
+    return isNaN(d.getTime()) ? ts : d.toLocaleString();
+  }
+
+  function toast(msg, kind) {
+    var box = document.createElement("div");
+    box.className = "toast " + (kind || "ok");
+    box.textContent = msg;
+    $("toasts").appendChild(box);
+    setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, kind === "err" ? 7500 : 4200);
+  }
+
+  function api(path, opts) {
+    opts = opts || {};
+    return fetch(path, {
+      method: opts.method || "GET",
+      headers: opts.body ? { "Content-Type": "application/json" } : undefined,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      cache: "no-store",
+      signal: opts.signal
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok || j.ok === false && opts.allowNotOK !== true) {
+          throw new Error(j.error || ("HTTP " + r.status));
+        }
+        return j;
+      });
+    });
+  }
+
+  function stateBadge(st) {
+    var map = {
+      running: ["pill-green", "运行中"],
+      starting: ["pill-blue", "启动中"],
+      degraded: ["pill-amber", "降级/待认证"],
+      stopped: ["pill-gray", "已停止"],
+      disabled: ["pill-gray", "未启用"],
+      configured: ["pill-blue", "已配置"]
+    };
+    var m = map[st] || ["pill-gray", st || "未知"];
+    return '<span class="pill ' + m[0] + '">' + esc(m[1]) + "</span>";
+  }
+
+  function chips(arr, soft) {
+    var items = list(arr);
+    if (!items.length) return '<span class="muted" style="font-size:12px">(暂无)</span>';
+    return items.map(function (x) {
+      return '<span class="chip' + (soft ? " soft" : "") + '">' + esc(x) + "</span>";
+    }).join("");
+  }
+
+  function render(st, hz) {
+    state.lastStatus = st;
+    $("ver-pill").textContent = "v" + (st.version || (hz && hz.version) || "?");
+
+    var sb = st.sing_box || {};
+    $("sb-badge").innerHTML = sb.running
+      ? '<span class="pill pill-green">运行中</span>'
+      : '<span class="pill pill-red">未运行</span>';
+    $("sb-main").innerHTML = sb.running
+      ? 'PID <span class="mono">' + esc(sb.main_pid || 0) + "</span>"
+      : '<span style="color:var(--red)">sing-box 未运行</span>';
+    var portTxt = hz && hz.proxy_port ? "代理端口 " + hz.proxy_port : "";
+    $("sb-sub").textContent = "应用 " + (sb.apply_count || 0) + " 次 · " + portTxt + " · 最近应用 " + fmtTime(sb.last_applied_at);
+
+    $("sb-ok-pill").className = "pill " + (sb.last_apply_ok ? "pill-green" : "pill-amber");
+    $("sb-ok-pill").textContent = sb.last_apply_ok ? "最近应用成功" : "最近应用失败/未应用";
+    $("sb-reloads").textContent = (sb.reload_count || 0) + " 次 SIGHUP";
+    state.lastHash = sb.config_hash || "";
+    $("hash-btn").textContent = state.lastHash ? state.lastHash.slice(0, 12) + "…" : "—";
+    $("sb-cfg-path").textContent = sb.config_path || "—";
+
+    var err = sb.last_error || "";
+    $("sb-err-banner").hidden = !err && sb.last_apply_ok !== false;
+    if (!$("sb-err-banner").hidden) {
+      $("sb-err-msg").textContent = err || "上一次渲染/校验未成功（已保留上一份可运行配置）";
+      $("sb-err-time").textContent = fmtTime(sb.last_attempt_at);
+    }
+
+    $("uptime-main").textContent = fmtUptime(st.uptime_sec);
+    $("dir-sub").innerHTML = (hz && hz.data_dir ? '数据目录 <span class="mono">' + esc(hz.data_dir) + "</span><br>" : "") +
+      '版本 <span class="mono">' + esc(st.version || "-") + "</span>";
+
+    var ifs = list(st.networks && st.networks.interfaces);
+    var dc = list(sb.direct_cidrs), pd = list(sb.private_domains);
+    $("scale-main").innerHTML = esc(dc.length) + " <span class='muted' style='font-size:13px;font-weight:500'>直连网段</span> · " +
+      esc(pd.length) + " <span class='muted' style='font-size:13px;font-weight:500'>私有域</span>";
+    $("scale-sub").textContent = "探测接口 " + ifs.length + " 个 · 汇总路由网段 " + list(st.networks && st.networks.cidrs).length + " 条";
+
+    // VPN cards
+    var vpns = list(st.vpn);
+    $("vpn-count").textContent = "(" + vpns.length + ")";
+    if (!vpns.length) {
+      $("vpn-grid").innerHTML = '<div class="empty">当前没有返回组网适配器状态</div>';
+    } else {
+      $("vpn-grid").innerHTML = vpns.map(function (v) {
+        var name = v.name || "unknown";
+        return '<div class="vpn-card' + (v.enabled ? "" : " dim") + '">' +
+          '<div class="vpn-head"><span class="vpn-name">' + esc(name) + "</span>" + stateBadge(v.state) + "</div>" +
+          '<div class="kv"><span>PID: <code class="mono">' + (v.pid ? esc(v.pid) : "—") + "</code></span>" +
+          "<span>启用: " + (v.enabled ? "是" : "否") + "</span></div>" +
+          '<div class="kv"><span>接口:</span><div class="chips">' + chips(v.interfaces) + "</div></div>" +
+          '<div class="kv"><span>CIDR:</span><div class="chips">' + chips(v.cidrs) + "</div></div>" +
+          (v.detail ? '<div class="detail">' + esc(v.detail) + "</div>" : "") +
+          "</div>";
+      }).join("");
+    }
+
+    // Forwards table
+    var fws = list(st.reverse_forwards);
+    $("fwd-count").textContent = "(" + fws.length + ")";
+    if (!fws.length) {
+      $("fwd-tbody").innerHTML = '<tr><td colspan="8" class="empty">暂无反向映射，可在下方添加或配置 services.netbox.reverseForwards</td></tr>';
+    } else {
+      $("fwd-tbody").innerHTML = fws.map(function (f) {
+        var proto = String(f.protocol || "").toUpperCase();
+        var srcNix = f.source === "nixos";
+        var actBtn = srcNix
+          ? '<span class="muted" style="font-size:12px" title="声明式映射由 NixOS 配置管理">NixOS 托管</span>'
+          : '<button type="button" class="small danger fwd-del" data-proto="' + esc(String(f.protocol || "").toLowerCase()) +
+            '" data-port="' + esc(f.listen_port) + '">删除</button>';
+        return "<tr>" +
+          '<td><span class="pill ' + (proto === "UDP" ? "pill-blue" : "pill-gray") + '">' + esc(proto) + "</span></td>" +
+          '<td class="mono">' + esc(f.listen_port) + "</td>" +
+          '<td>宿主 :<span class="mono">' + esc(f.host_port) + "</span></td>" +
+          '<td>' + (srcNix ? '<span class="pill pill-blue">声明式</span>' : '<span class="pill pill-green">API 动态</span>') + "</td>" +
+          '<td class="mono">' + esc(f.active || 0) + "</td>" +
+          '<td class="mono">' + esc(f.total || 0) + "</td>" +
+          "<td>" + (f.error ? '<span class="pill pill-red" title="' + esc(f.error) + '">异常</span>' : '<span class="pill pill-green">正常</span>') + "</td>" +
+          "<td>" + actBtn + "</td></tr>";
+      }).join("");
+    }
+
+    $("direct-cidrs").innerHTML = chips(dc);
+    $("private-domains").innerHTML = chips(pd, true);
+    $("net-cidrs").innerHTML = chips(st.networks && st.networks.cidrs);
+
+    $("if-count").textContent = "(" + ifs.length + ")";
+    $("net-updated").textContent = st.networks && st.networks.updated_at ? ("更新 " + fmtTime(st.networks.updated_at)) : "";
+    if (!ifs.length) {
+      $("if-tbody").innerHTML = '<tr><td colspan="4" class="empty">未探测到匹配的组网接口</td></tr>';
+    } else {
+      $("if-tbody").innerHTML = ifs.map(function (it) {
+        var addrs = list(it.cidrs && it.cidrs.length ? it.cidrs : it.addrs);
+        return "<tr>" +
+          '<td><span class="mono" style="font-weight:600">' + esc(it.name) + '</span><br><span class="muted" style="font-size:11px">#' + esc(it.index) + " · 前缀 " + esc(it.prefix || "-") + "</span></td>" +
+          "<td>" + (it.up ? '<span class="pill pill-green">UP</span>' : '<span class="pill pill-gray">DOWN</span>') + "</td>" +
+          '<td><div class="chips">' + chips(addrs) + "</div></td>" +
+          '<td class="mono">' + esc(list(it.tables).join(", ") || "—") + "</td></tr>";
+      }).join("");
+    }
+  }
+
+  function setConn(ok, errMsg) {
+    $("conn-pill").className = "pill " + (ok ? "pill-green" : "pill-red");
+    $("conn-text").textContent = ok ? "已连接 netboxd" : "连接中断";
+    $("conn-banner").hidden = ok;
+    if (!ok) $("conn-banner-err").textContent = errMsg || "";
+  }
+
+  function refresh() {
+    if (state.loading) return Promise.resolve();
+    state.loading = true;
+    return Promise.allSettled([api("/healthz"), api("/api/v1/status")]).then(function (res) {
+      state.loading = false;
+      var stRes = res[1], hzRes = res[0];
+      try {
+        if (stRes.status === "fulfilled") {
+          setConn(true);
+          render(stRes.value, hzRes.status === "fulfilled" ? hzRes.value : null);
+        } else {
+          setConn(false, stRes.reason && stRes.reason.message);
+        }
+      } catch (e) {
+        setConn(false, e && e.message);
+      }
+    }).catch(function (e) {
+      state.loading = false;
+      setConn(false, e && e.message);
+    });
+  }
+
+  function reconcile() {
+    if (state.busy) return;
+    state.busy = true;
+    var btn = $("reconcile-btn");
+    btn.disabled = true;
+    btn.textContent = "正在同步与热重载…";
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 55000);
+    api("/api/v1/reconcile", { method: "POST", signal: ctrl.signal }).then(function (j) {
+      var r = j.result || {};
+      var parts = ["changed=" + !!r.changed, "reloaded=" + !!r.reloaded];
+      if (r.hash) parts.push("hash=" + String(r.hash).slice(0, 10));
+      toast("配置同步完成：" + parts.join(" · ") + (r.need_retry ? "（已安排重试）" : ""), "ok");
+      return refresh();
+    }).catch(function (e) {
+      toast("配置同步失败：" + (e && e.message ? e.message : e), "err");
+    }).then(function () {
+      clearTimeout(timer);
+      state.busy = false;
+      btn.disabled = false;
+      btn.textContent = "立即同步并重载";
+    });
+  }
+
+  function copyHash() {
+    if (!state.lastHash) return;
+    var h = state.lastHash;
+    var done = function () { toast("已复制完整配置 SHA256 哈希", "ok"); };
+    var fallback = function () {
+      var ta = document.createElement("textarea");
+      ta.value = h;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); } catch (e) { toast("复制失败，请手动复制：" + h, "err"); }
+      document.body.removeChild(ta);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(h).then(done, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  $("hash-btn").addEventListener("click", copyHash);
+  $("reconcile-btn").addEventListener("click", reconcile);
+  $("refresh-btn").addEventListener("click", function () { refresh(); });
+
+  // Event delegation for dynamically rendered delete buttons
+  $("fwd-tbody").addEventListener("click", function (ev) {
+    var btn = ev.target.closest ? ev.target.closest(".fwd-del") : null;
+    if (!btn) return;
+    var proto = btn.getAttribute("data-proto");
+    var port = parseInt(btn.getAttribute("data-port"), 10);
+    if (!window.confirm("确认删除动态反向映射 " + proto.toUpperCase() + " :" + port + " ？")) return;
+    btn.disabled = true;
+    api("/api/v1/forwards?protocol=" + encodeURIComponent(proto) + "&listen_port=" + encodeURIComponent(port), { method: "DELETE" })
+      .then(function () {
+        toast("已删除动态反向映射 " + proto.toUpperCase() + ":" + port, "ok");
+        return refresh();
+      })
+      .catch(function (e) {
+        toast("删除失败：" + (e && e.message ? e.message : e), "err");
+        btn.disabled = false;
+      });
+  });
+
+  $("fwd-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var proto = $("fwd-proto").value;
+    var lp = parseInt($("fwd-lp").value, 10);
+    var hp = parseInt($("fwd-hp").value, 10);
+    if (!(lp >= 1 && lp <= 65535) || !(hp >= 1 && hp <= 65535)) {
+      toast("端口必须在 1-65535 范围内", "err");
+      return;
+    }
+    var btn = $("fwd-submit");
+    btn.disabled = true;
+    api("/api/v1/forwards", { method: "POST", body: { protocol: proto, listen_port: lp, host_port: hp } })
+      .then(function () {
+        toast("已添加并持久化反向映射 " + proto.toUpperCase() + " " + lp + " → " + hp, "ok");
+        $("fwd-lp").value = "";
+        $("fwd-hp").value = "";
+        return refresh();
+      })
+      .catch(function (e) {
+        toast("添加反向映射失败：" + (e && e.message ? e.message : e), "err");
+      })
+      .then(function () { btn.disabled = false; });
+  });
+
+  function tickLoop() {
+    if (state.timer) clearInterval(state.timer);
+    state.timer = setInterval(function () {
+      if ($("auto-refresh").checked && !document.hidden) refresh();
+    }, 3000);
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && $("auto-refresh").checked) refresh();
+  });
+  $("auto-refresh").addEventListener("change", function () {
+    if ($("auto-refresh").checked) refresh();
+  });
+
+  tickLoop();
+  refresh();
+})();
 </script>
 </body>
 </html>

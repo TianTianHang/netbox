@@ -319,6 +319,7 @@ func (g *genericAdapter) Status(context.Context) Status {
 		st.State = "disabled"
 		return st
 	}
+	st.CIDRs = append([]string(nil), g.cfg.StaticCIDRs...)
 	if len(ifs) > 0 {
 		st.State = "running"
 		st.Detail = "interface(s) discovered via Netlink"

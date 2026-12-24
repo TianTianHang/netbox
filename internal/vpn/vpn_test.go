@@ -1,6 +1,7 @@
 package vpn
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"strings"
@@ -121,5 +122,26 @@ func TestRedactString(t *testing.T) {
 	out := redactString(in, "my-super-secret")
 	if strings.Contains(out, "my-super-secret") || strings.Contains(out, "tskey-auth-abcdef123456") {
 		t.Fatalf("secret leaked in output: %s", out)
+	}
+}
+
+func TestGenericAdapterStatusIncludesStaticCIDRs(t *testing.T) {
+	g := &genericAdapter{
+		name:   "nbutextra",
+		prefix: []string{"nbutextra-ifname"},
+		cfg: config.VPNExtraSettings{
+			Enable:            true,
+			InterfacePrefixes: []string{"nbutextra-ifname"},
+			StaticCIDRs:       []string{"10.199.1.0/24"},
+		},
+	}
+	st := g.Status(context.Background())
+	if st.State != "configured" || len(st.CIDRs) != 1 || st.CIDRs[0] != "10.199.1.0/24" {
+		t.Fatalf("expected configured state with static CIDRs, got %+v", st)
+	}
+	g.cfg.Enable = false
+	st = g.Status(context.Background())
+	if st.State != "disabled" || len(st.CIDRs) != 0 {
+		t.Fatalf("disabled generic adapter must not report active CIDRs, got %+v", st)
 	}
 }

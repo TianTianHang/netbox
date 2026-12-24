@@ -142,6 +142,21 @@ func TestServerEndpoints(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(ct, "text/html") || len(body) == 0 {
 		t.Fatalf("index failed: code=%d ct=%q", code, ct)
 	}
+	html := string(body)
+	for _, want := range []string{
+		"/api/v1/status", "/api/v1/reconcile", "/api/v1/forwards",
+		"reverse_forwards", "direct_cidrs", "private_domains", "reload_count",
+		"listen_port", "host_port",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("embedded console HTML missing expected marker %q", want)
+		}
+	}
+	for _, forbidden := range []string{"<script src=", "<link rel=\"stylesheet\" href=\"http", "https://cdn."} {
+		if strings.Contains(html, forbidden) {
+			t.Fatalf("embedded console must not load external CDN resources (found %q)", forbidden)
+		}
+	}
 	code, _, _ = doReq(t, http.MethodGet, base+"/api/v1/does-not-exist", nil)
 	if code != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown API, got %d", code)
