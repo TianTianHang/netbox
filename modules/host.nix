@@ -1,4 +1,5 @@
 { config, pkgs, lib, netboxdPackage ? null, ... }:
+
 let
   cfg = config.services.netbox;
 
@@ -26,6 +27,8 @@ let
       dnsPort
       fakeIPRange
       transparentMode
+      tunAddress
+      interceptDNS
       bypassCIDRs
       extraProxiedCIDRs
       privateDomains
@@ -51,82 +54,371 @@ let
   };
 
   containerInterface = "ve-netbox";
+  innerInterface = "eth0";
 
   reverseTCPPorts = map (r: r.hostPort) (builtins.filter (r: r.protocol == "tcp") cfg.reverseForwards);
   reverseUDPPorts = map (r: r.hostPort) (builtins.filter (r: r.protocol == "udp") cfg.reverseForwards);
 
   tableName = "netbox";
+  innerTableName = "netbox-in";
   fwmark = 803; # 0x323
+  routeTable = 803;
+  innerTproxyMark = 804;
+  innerTproxyTable = 804;
+  innerTunMark = 805;
+  innerTunTable = 805;
+  modeIsTproxy = if cfg.transparentMode == "tproxy" then "1" else "0";
+  innerTableNum = if cfg.transparentMode == "tproxy" then innerTproxyTable else innerTunTable;
 
-  # Stage 1 skeleton: create an empty policy-routing skeleton and an empty nft table.
-  # Stage 2 fills in full tproxy/tun redirect rules, readiness gate and masquerade rules.
-  redirectStart = pkgs.writeShellScript "netbox-redirect-start" ''
-    set -eu
-    # Idempotent clean start
-    ${pkgs.nftables}/bin/nft delete table inet ${tableName} 2>/dev/null || true
-    ${pkgs.iproute2}/bin/ip rule del fwmark ${toString fwmark} table ${toString fwmark} 2>/dev/null || true
+  disableFlag = "/run/netbox/redirect-disabled";
 
-    # Allow asymmetric return packets from sing-box (src = fakeip/original target) arriving on ve-netbox
-    if [ -e /proc/sys/net/ipv4/conf/${containerInterface}/rp_filter ]; then
-      ${pkgs.procps}/bin/sysctl -q -w net.ipv4.conf.${containerInterface}.rp_filter=2 || true
-    fi
+  nftRules = import ./nft-rules.nix { inherit lib; };
+  hostNftFile = pkgs.writeText "netbox-host-table.nft" (nftRules.mkHostTable {
+    inherit containerInterface;
+    inherit (cfg) hostAddress localAddress fakeIPRange bypassCIDRs extraProxiedCIDRs interceptDNS;
+    inherit fwmark;
+  });
 
-    # Policy routing table pointing to container IP (main default route untouched)
-    ${pkgs.iproute2}/bin/ip route replace ${cfg.localAddress}/32 dev ${containerInterface} scope link table ${toString fwmark}
-    ${pkgs.iproute2}/bin/ip route replace default via ${cfg.localAddress} dev ${containerInterface} table ${toString fwmark}
-    ${pkgs.iproute2}/bin/ip rule add priority 803 fwmark ${toString fwmark} table ${toString fwmark} 2>/dev/null || true
+  ip = "${pkgs.iproute2}/bin/ip";
+  ss = "${pkgs.iproute2}/bin/ss";
+  nft = "${pkgs.nftables}/bin/nft";
+  sysctl = "${pkgs.procps}/bin/sysctl";
+  nsenter = "${pkgs.util-linux}/bin/nsenter";
+  systemctl = "${pkgs.systemd}/bin/systemctl";
+  grep = "${pkgs.gnugrep}/bin/grep";
+  awk = "${pkgs.gawk}/bin/awk";
+  curl = "${pkgs.curl}/bin/curl";
+  mkdir = "${pkgs.coreutils}/bin/mkdir";
+  rm = "${pkgs.coreutils}/bin/rm";
+  mv = "${pkgs.coreutils}/bin/mv";
+  date = "${pkgs.coreutils}/bin/date";
+  sleep = "${pkgs.coreutils}/bin/sleep";
 
-    ${pkgs.nftables}/bin/nft add table inet ${tableName}
+  # Idempotent, non-failing cleanup of everything host-side netbox ever creates.
+  # Never touches main routing table, host default route, /etc/resolv.conf or other nft tables.
+  redirectStop = pkgs.writeShellScript "netbox-redirect-stop" ''
+    set -u
+    while ${ip} rule del priority ${toString routeTable} 2>/dev/null; do :; done
+    ${ip} route flush table ${toString routeTable} 2>/dev/null || true
+    ${nft} delete table inet ${tableName} 2>/dev/null || true
+    exit 0
   '';
 
-  redirectStop = pkgs.writeShellScript "netbox-redirect-stop" ''
-    ${pkgs.nftables}/bin/nft delete table inet ${tableName} 2>/dev/null || true
-    ${pkgs.iproute2}/bin/ip rule del priority 803 fwmark ${toString fwmark} table ${toString fwmark} 2>/dev/null || true
-    ${pkgs.iproute2}/bin/ip route flush table ${toString fwmark} 2>/dev/null || true
+  # Verifies the inner container data plane without generating any probe network traffic:
+  #  1. container@netbox.service is active and a child of nspawn MainPID is in a distinct network
+  #     namespace (note: nspawn MainPID itself stays in the host's network namespace!);
+  #  2. sing-box TCP tproxy listener is bound on proxyPort inside container netns;
+  #  3. container netbox-net ruleset (inet netbox-in) and policy route table (804/805) are present;
+  #  4. in tun mode, nb-tun exists and table 805 routes to it.
+  innerCheck = pkgs.writeShellScript "netbox-inner-check" ''
+    set -u
+    cstate=$(${systemctl} is-active container@netbox.service 2>/dev/null || true)
+    [ "$cstate" = "active" ] || exit 1
+
+    cpid=$(${systemctl} show -p MainPID --value container@netbox.service 2>/dev/null || echo 0)
+    case "$cpid" in
+      ""|*[!0-9]*) exit 1 ;;
+    esac
+    [ "$cpid" -gt 1 ] 2>/dev/null || exit 1
+    [ -e "/proc/$cpid/ns/net" ] || exit 1
+
+    self_net=$(readlink /proc/self/ns/net 2>/dev/null || true)
+    ns_pid=""
+    for child in $(${pkgs.procps}/bin/pgrep -P "$cpid" 2>/dev/null || true); do
+      if [ -e "/proc/$child/ns/net" ]; then
+        c_net=$(readlink "/proc/$child/ns/net" 2>/dev/null || true)
+        if [ -n "$c_net" ] && [ "$c_net" != "$self_net" ]; then
+          ns_pid="$child"
+          break
+        fi
+      fi
+    done
+    [ -n "$ns_pid" ] || exit 1
+
+    ${nsenter} -t "$ns_pid" -n -- ${nft} list table inet ${innerTableName} >/dev/null 2>&1 || exit 1
+
+    ${nsenter} -t "$ns_pid" -n -- ${ss} -H -ltn 2>/dev/null \
+      | ${awk} -v p=":${toString cfg.proxyPort}" '$4 ~ p"$" { found=1 } END { exit !found }' || exit 1
+
+    if [ "${modeIsTproxy}" = "1" ]; then
+      ${nsenter} -t "$ns_pid" -n -- ${ip} route show table ${toString innerTableNum} 2>/dev/null \
+        | ${grep} -q 'local' || exit 1
+    else
+      ${nsenter} -t "$ns_pid" -n -- ${ip} link show dev nb-tun >/dev/null 2>&1 || exit 1
+      ${nsenter} -t "$ns_pid" -n -- ${ip} route show table ${toString innerTableNum} 2>/dev/null \
+        | ${grep} -q 'nb-tun' || exit 1
+    fi
+
+    exit 0
+  '';
+
+  # Host redirect loader with readiness gate + fail-open cleanup trap.
+  # If the container sing-box/netbox-net data plane never becomes ready (or kernel lacks NFT_TPROXY
+  # in tproxy mode), this script exits non-zero WITHOUT leaving half-installed host rules.
+  redirectStart = pkgs.writeShellScript "netbox-redirect-start" ''
+    set -eu
+    ${redirectStop}
+    ${mkdir} -p /run/netbox
+
+    if [ -e "${disableFlag}" ]; then
+      echo "netbox: transparent redirect disabled via ${disableFlag}; staying fail-open (direct)" >&2
+      exit 1
+    fi
+
+    trap '${redirectStop}' EXIT
+
+    deadline=$(( $(${date} +%s) + ${toString cfg.redirectTimeoutSec} ))
+    echo "netbox: waiting (max ${toString cfg.redirectTimeoutSec}s) for container data plane on ${cfg.localAddress}:${toString cfg.proxyPort}..."
+
+    while true; do
+      if [ -e "${disableFlag}" ]; then
+        echo "netbox: off flag appeared during readiness wait; aborting" >&2
+        exit 1
+      fi
+      if ${innerCheck}; then
+        break
+      fi
+      if [ "$(${date} +%s)" -ge "$deadline" ]; then
+        echo "netbox: data plane not ready within ${toString cfg.redirectTimeoutSec}s; staying fail-open (direct)" >&2
+        exit 1
+      fi
+      ${sleep} 0.5
+    done
+
+    cstate=$(${systemctl} is-active container@netbox.service 2>/dev/null || true)
+    [ "$cstate" = "active" ] || { echo "netbox: container stopped during setup ($cstate)" >&2; exit 1; }
+    [ ! -e "${disableFlag}" ] || { echo "netbox: disabled before commit; aborting" >&2; exit 1; }
+
+    # Per-interface sysctls on ve-netbox only:
+    # - rp_filter=2 (loose): sing-box tproxy replies arrive with source = original public target IP
+    # - accept_local=1: tolerate replies whose source happens to match a host local IP
+    # - send_redirects=0 / accept_redirects=0: keep policy-routed veth path clean
+    if [ -d /proc/sys/net/ipv4/conf/${containerInterface} ]; then
+      ${sysctl} -q -w net.ipv4.conf.${containerInterface}.rp_filter=2 || true
+      ${sysctl} -q -w net.ipv4.conf.${containerInterface}.accept_local=1 || true
+      ${sysctl} -q -w net.ipv4.conf.${containerInterface}.accept_redirects=0 || true
+      ${sysctl} -q -w net.ipv4.conf.${containerInterface}.send_redirects=0 || true
+    fi
+
+    # L3 policy routing table 803: marked host packets go into container eth0 with original dst IP.
+    ${ip} route replace ${cfg.localAddress}/32 dev ${containerInterface} scope link table ${toString routeTable}
+    ${ip} route replace default via ${cfg.localAddress} dev ${containerInterface} onlink table ${toString routeTable}
+    ${ip} rule add priority ${toString routeTable} fwmark ${toString fwmark} table ${toString routeTable} 2>/dev/null || true
+    ${ip} rule show | ${grep} -q '^${toString routeTable}:' || { echo "netbox: failed to install ip rule ${toString routeTable}" >&2; exit 1; }
+
+    # Load host nftables table in a single nft transaction.
+    ${nft} -f ${hostNftFile}
+
+    trap - EXIT
+    echo "netbox: host transparent redirect ACTIVE (fwmark ${toString fwmark}, table inet ${tableName}, next hop ${cfg.localAddress})"
+  '';
+
+  # Periodic 3s watchdog:
+  # - off flag present / container down -> guarantees table + ip rule are gone (even if BindsTo missed).
+  # - container up, flag absent -> checks both unit state AND real kernel state (nft table, ip rule,
+  #   inner data plane). If NixOS firewall reload flushed our table, or sing-box inside container crashed
+  #   (inner table removed by BindsTo), restores fail-open immediately and asynchronously re-probes.
+  watchdogRun = pkgs.writeShellScript "netbox-watchdog-run" ''
+    set -u
+
+    nft_present() { ${nft} list table inet ${tableName} >/dev/null 2>&1; }
+    rule_present() { ${ip} rule show 2>/dev/null | ${grep} -q '^${toString routeTable}:'; }
+    unit_active() { ${systemctl} is-active --quiet netbox-redirect.service; }
+
+    cleanup_now() {
+      ${systemctl} stop netbox-redirect.service >/dev/null 2>&1 || true
+      ${redirectStop}
+    }
+
+    if [ -e "${disableFlag}" ]; then
+      if unit_active || nft_present || rule_present; then
+        echo "netbox-watchdog: off flag present -> removing host redirect (fail-open)"
+        cleanup_now
+      fi
+      exit 0
+    fi
+
+    cstate=$(${systemctl} is-active container@netbox.service 2>/dev/null || true)
+    if [ "$cstate" != "active" ]; then
+      if unit_active || nft_present || rule_present; then
+        echo "netbox-watchdog: container state=$cstate -> removing host redirect (fail-open)"
+        cleanup_now
+      fi
+      exit 0
+    fi
+
+    rstate=$(${systemctl} is-active netbox-redirect.service 2>/dev/null || true)
+    if [ "$rstate" = "activating" ]; then
+      # Readiness probe transaction in flight; do not interrupt it.
+      exit 0
+    fi
+
+    if [ "$rstate" = "active" ] && nft_present && rule_present && ${innerCheck}; then
+      exit 0
+    fi
+
+    if [ "$rstate" = "active" ] || nft_present || rule_present; then
+      echo "netbox-watchdog: unhealthy redirect (unit=$rstate, nft=$(nft_present && echo 1 || echo 0), rule=$(rule_present && echo 1 || echo 0)); resetting to fail-open"
+      cleanup_now
+    else
+      ${redirectStop}
+    fi
+
+    if [ ! -e "${disableFlag}" ]; then
+      ${systemctl} reset-failed netbox-redirect.service >/dev/null 2>&1 || true
+      ${systemctl} start --no-block netbox-redirect.service >/dev/null 2>&1 || true
+    fi
     exit 0
   '';
 
   netboxCli = pkgs.writeShellScriptBin "netbox" ''
     set -euo pipefail
-    SYSTEMCTL="${pkgs.systemd}/bin/systemctl"
+    SYSTEMCTL="${systemctl}"
+    NFT="${nft}"
+    IP="${ip}"
+    CURL="${curl}"
     CONTAINER_UNIT="container@netbox.service"
     REDIRECT_UNIT="netbox-redirect.service"
+    WATCHDOG_TIMER="netbox-watchdog.timer"
     URL="http://${cfg.localAddress}:${toString cfg.managementPort}"
 
     usage() {
-      echo "Usage: netbox {on|off|status|ui}" >&2
+      ${pkgs.coreutils}/bin/cat >&2 <<'USAGE'
+Usage: netbox <command>
+
+Commands:
+  on [--no-container-start]  Remove fail-open flag, start container (unless flag given) and load host redirect
+  off [--stop-container]     Immediately unload host redirect (fail-open, direct internet); keep container
+                             and VPN sessions running by default. --stop-container also stops the container.
+  status                     Show container/redirect/watchdog state, data-plane health, nft counters & rules
+  ui                         Print management UI URL (opens browser in graphical desktop session)
+
+Fail-open semantics: `netbox off` and container/sing-box failures always restore direct host networking.
+USAGE
       exit 1
     }
 
+    require_root() {
+      if [ "$EUID" -ne 0 ]; then
+        echo "netbox: '$1' requires root privileges (please use sudo netbox $1)" >&2
+        exit 1
+      fi
+    }
+
+    state_of() {
+      "$SYSTEMCTL" is-active "$1" 2>/dev/null || true
+    }
+
     cmd="''${1:-}"
-    [ $# -gt 0 ] && shift || true
+    if [ $# -gt 0 ]; then shift; fi
 
     case "$cmd" in
       on)
-        "$SYSTEMCTL" start "$CONTAINER_UNIT"
-        "$SYSTEMCTL" start "$REDIRECT_UNIT"
-        echo "netbox transparent proxy: ON ($URL)"
-        ;;
-      off)
-        "$SYSTEMCTL" stop "$REDIRECT_UNIT" || true
-        if [ "''${1:-}" = "--stop-container" ]; then
-          "$SYSTEMCTL" stop "$CONTAINER_UNIT" || true
+        require_root on
+        ${mkdir} -p /run/netbox
+        ${rm} -f "${disableFlag}"
+
+        start_container=1
+        if [ "''${1:-}" = "--no-container-start" ]; then start_container=0; fi
+        if [ "$start_container" = "1" ] && [ "$(state_of "$CONTAINER_UNIT")" != "active" ]; then
+          echo "netbox: starting $CONTAINER_UNIT..."
+          if ! "$SYSTEMCTL" start "$CONTAINER_UNIT"; then
+            ${redirectStop}
+            echo "netbox: ERROR: container failed to start; host stays in FAIL-OPEN (direct) mode." >&2
+            echo "netbox: inspect 'systemctl status $CONTAINER_UNIT' and 'journalctl -u $CONTAINER_UNIT'." >&2
+            exit 1
+          fi
         fi
-        echo "netbox transparent proxy: OFF (direct connection restored)"
+
+        # Clean stop then start avoids SIGTERM-ing an auto-pulled in-flight start job.
+        "$SYSTEMCTL" stop "$REDIRECT_UNIT" >/dev/null 2>&1 || true
+        if ! "$SYSTEMCTL" start "$REDIRECT_UNIT"; then
+          ${redirectStop}
+          echo "netbox: ERROR: data plane did not become ready; host stays in FAIL-OPEN (direct) mode." >&2
+          echo "netbox: check 'systemctl status $REDIRECT_UNIT' and container logs (journalctl -M netbox -u sing-box)." >&2
+          exit 1
+        fi
+        echo "netbox transparent proxy: ON (management UI: $URL)"
         ;;
+
+      off)
+        require_root off
+        ${mkdir} -p /run/netbox
+        printf 'disabled by netbox off\n' > "${disableFlag}.tmp.$$"
+        ${mv} "${disableFlag}.tmp.$$" "${disableFlag}"
+
+        "$SYSTEMCTL" stop "$REDIRECT_UNIT" >/dev/null 2>&1 || true
+        # Explicit synchronous cleanup also covers failed/inactive units.
+        ${redirectStop}
+
+        if [ "''${1:-}" = "--stop-container" ]; then
+          "$SYSTEMCTL" stop "$CONTAINER_UNIT" >/dev/null 2>&1 || true
+          echo "netbox transparent proxy: OFF (host direct; container stopped)"
+        else
+          echo "netbox transparent proxy: OFF (host direct restored; container left running)"
+        fi
+        ;;
+
       status)
-        c_state=$("$SYSTEMCTL" is-active "$CONTAINER_UNIT" 2>/dev/null || true)
-        r_state=$("$SYSTEMCTL" is-active "$REDIRECT_UNIT" 2>/dev/null || true)
-        echo "container ($CONTAINER_UNIT): ''${c_state:-unknown}"
-        echo "redirect  ($REDIRECT_UNIT): ''${r_state:-unknown}"
-        echo "management UI: $URL"
+        c_state=$(state_of "$CONTAINER_UNIT")
+        r_state=$(state_of "$REDIRECT_UNIT")
+        w_state=$(state_of "$WATCHDOG_TIMER")
+        if [ -e "${disableFlag}" ]; then
+          mode_label="OFF (manual fail-open flag set)"
+        elif [ "$r_state" = "active" ]; then
+          mode_label="ON (rules expected active)"
+        else
+          mode_label="FAIL-OPEN (direct routing)"
+        fi
+
+        echo "mode:       $mode_label"
+        echo "container:  $CONTAINER_UNIT = ''${c_state:-unknown} (autoStart=${if cfg.autoStart then "true" else "false"})"
+        echo "redirect:   $REDIRECT_UNIT = ''${r_state:-unknown}"
+        echo "watchdog:   $WATCHDOG_TIMER = ''${w_state:-unknown} (every ${toString cfg.watchdogIntervalSec}s)"
+
+        printf 'healthz:    '
+        if "$CURL" -fsS --max-time 2 "$URL/healthz" 2>/dev/null; then
+          echo ""
+        else
+          echo "unreachable"
+        fi
+
+        if [ "$EUID" -eq 0 ]; then
+          if ${innerCheck}; then
+            echo "inner plane: ready (sing-box listener + netbox-in rules + policy route table)"
+          else
+            echo "inner plane: NOT ready"
+          fi
+        fi
+
+        echo ""
+        echo "=== ip rule (table ${toString routeTable}) ==="
+        ip_rule_line=$("$IP" rule show 2>/dev/null | ${grep} '^${toString routeTable}:' || true)
+        if [ -n "$ip_rule_line" ]; then
+          echo "$ip_rule_line"
+          "$IP" route show table ${toString routeTable} 2>/dev/null || true
+        else
+          echo "(absent)"
+        fi
+
+        echo ""
+        echo "=== nftables table inet ${tableName} ==="
+        if ! "$NFT" list table inet ${tableName} 2>/dev/null; then
+          echo "(absent - fail-open / direct)"
+        fi
         ;;
+
       ui)
         echo "$URL"
         if command -v xdg-open >/dev/null 2>&1 && [ -n "''${DISPLAY:-}''${WAYLAND_DISPLAY:-}" ]; then
           xdg-open "$URL" >/dev/null 2>&1 &
         fi
         ;;
+
+      -h|--help|help)
+        usage
+        ;;
+
       *)
         usage
         ;;
@@ -190,8 +482,37 @@ in
       description = ''
         How redirected packets are handed to sing-box inside the container.
         tproxy (default, recommended on standard NixOS kernels) preserves source/destination via IP_TRANSPARENT and supports UDP well.
-        tun routes packets entering eth0 into sing-box's TUN interface (useful on kernels without CONFIG_NFT_TPROXY).
+        tun routes packets entering eth0 into sing-box's TUN interface nb-tun (useful on kernels without CONFIG_NFT_TPROXY).
       '';
+    };
+
+    tunAddress = lib.mkOption {
+      type = lib.types.str;
+      default = "172.31.255.1/30";
+      description = "CIDR address assigned to sing-box TUN interface nb-tun in tun mode (kept outside fakeIPRange).";
+    };
+
+    interceptDNS = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Hijack host UDP/TCP port 53 egress (except loopback and container addresses) into sing-box before
+        applying bypassCIDRs. This lets FakeIP and privateDomains work without modifying /etc/resolv.conf
+        even when the host resolver points to a LAN router (e.g. 192.168.1.1). Disable if you rely on
+        strict local DNSSEC validation of port 53 to bypassed corporate resolvers.
+      '';
+    };
+
+    redirectTimeoutSec = lib.mkOption {
+      type = lib.types.ints.between 5 600;
+      default = 90;
+      description = "Maximum seconds netbox-redirect waits for sing-box + inner rules to become ready before failing open.";
+    };
+
+    watchdogIntervalSec = lib.mkOption {
+      type = lib.types.ints.between 1 60;
+      default = 3;
+      description = "Interval in seconds between fail-open watchdog checks on host redirect and container data plane health.";
     };
 
     autoStart = lib.mkOption {
@@ -377,6 +698,17 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = cfg.hostAddress != cfg.localAddress;
+        message = "services.netbox.hostAddress and services.netbox.localAddress must be different addresses.";
+      }
+      {
+        assertion = cfg.proxyPort != cfg.dnsPort && cfg.proxyPort != cfg.managementPort && cfg.dnsPort != cfg.managementPort;
+        message = "services.netbox proxyPort, dnsPort and managementPort must be pairwise distinct.";
+      }
+    ];
+
     boot.enableContainers = lib.mkDefault true;
     networking.nftables.enable = lib.mkDefault true;
 
@@ -387,6 +719,7 @@ in
       "d ${cfg.dataDir} 0700 root root -"
       "d ${cfg.dataDir}/sing-box 0750 root root -"
       "d ${cfg.dataDir}/wireguard 0700 root root -"
+      "d /run/netbox 0755 root root -"
     ];
 
     # Defense in depth: NixOS containers module already adds NM_UNMANAGED=1 for v[eb]-*.
@@ -400,6 +733,21 @@ in
       allowedTCPPorts = reverseTCPPorts;
       allowedUDPPorts = reverseUDPPorts;
     };
+
+    # When users enable networking.firewall.filterForward (policy drop on forward), explicitly allow
+    # container outbound traffic through ve-netbox (replies are covered by ct established/related accept).
+    networking.firewall.extraForwardRules = ''
+      iifname "${containerInterface}" oifname != "${containerInterface}" accept comment "netbox container egress"
+    '';
+
+    # NixOS firewall checkReversePath (default true) creates an nftables `chain rpfilter` with policy drop
+    # that is INDEPENDENT of sysctl rp_filter. sing-box tproxy/tun replies to host-originated flows carry
+    # the original target public IP as source but arrive physically on ve-netbox, so FIB expects them on
+    # the WAN interface and would drop them. ve-netbox is a dedicated point-to-point veth to our container,
+    # so allowing iifname ve-netbox in rpfilter-allow is safe and does not weaken WAN/LAN rpfilter checks.
+    networking.firewall.extraReversePathFilterRules = ''
+      iifname "${containerInterface}" accept comment "netbox container veth return path"
+    '';
 
     containers.netbox = {
       autoStart = cfg.autoStart;
@@ -431,7 +779,10 @@ in
       };
     };
 
-    # Lifecycle-bound redirect service: starts after container@netbox.service, torn down via BindsTo on stop/crash.
+    # Lifecycle-bound host redirect:
+    # - bound to container@netbox.service via BindsTo (stop/crash of container stops this unit -> ExecStopPost cleanup)
+    # - ConditionPathExists gates `netbox off` flag so watchdog won't fight manual off
+    # - ExecStart gates rule installation on actual inner sing-box + netbox-in readiness
     systemd.services.netbox-redirect = {
       description = "netbox host transparent redirect rules (bound to netbox container)";
       after = [ "container@netbox.service" "network.target" ];
@@ -440,13 +791,39 @@ in
       partOf = [ "container@netbox.service" ];
       wantedBy = [ "container@netbox.service" ];
 
-      script = ''
-        ${redirectStart}
-      '';
+      unitConfig = {
+        ConditionPathExists = "!${disableFlag}";
+        StartLimitIntervalSec = 0;
+      };
+
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        ExecStart = "${redirectStart}";
         ExecStopPost = [ "${redirectStop}" ];
+        TimeoutStartSec = "${toString (cfg.redirectTimeoutSec + 15)}s";
+        TimeoutStopSec = "20s";
+      };
+    };
+
+    systemd.services.netbox-watchdog = {
+      description = "netbox host redirect fail-open watchdog";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${watchdogRun}";
+        TimeoutStartSec = 30;
+      };
+    };
+
+    systemd.timers.netbox-watchdog = {
+      description = "netbox fail-open watchdog timer";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "5s";
+        OnUnitActiveSec = "${toString cfg.watchdogIntervalSec}s";
+        AccuracySec = "500ms";
+        RandomizedDelaySec = "0";
+        Unit = "netbox-watchdog.service";
       };
     };
 
