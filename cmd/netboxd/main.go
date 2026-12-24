@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -10,16 +10,29 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
+
+	"netbox/internal/config"
+	"netbox/internal/debounce"
+	"netbox/internal/forward"
+	"netbox/internal/netwatch"
+	"netbox/internal/singbox"
+	"netbox/internal/vpn"
+	"netbox/internal/web"
 )
 
-const version = "0.1.0"
+const version = "0.3.0"
 
 func main() {
-	listen := flag.String("listen", "0.0.0.0:9090", "HTTP listen address")
+	listen := flag.String("listen", "", "HTTP listen address (default 0.0.0.0:<management_port from config>)")
+	configPath := flag.String("config", "/etc/netbox/netboxd.json", "JSON settings file rendered by NixOS module (optional)")
 	dataDir := flag.String("data-dir", "/var/lib/netbox", "persistent data directory (mounted from host)")
 	proxyPort := flag.Int("proxy-port", 7895, "sing-box tproxy/mixed listener port inside the container")
+	singBoxBin := flag.String("sing-box-bin", "", "override sing-box binary path")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -28,39 +41,219 @@ func main() {
 		return
 	}
 
-	if err := os.MkdirAll(filepath.Join(*dataDir, "sing-box"), 0o750); err != nil {
-		log.Fatalf("create data dir: %v", err)
+	explicit := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+
+	s := config.DefaultSettings()
+	loadedConfig := false
+	if *configPath != "" {
+		if cs, err := config.Load(*configPath); err == nil {
+			s = cs
+			loadedConfig = true
+		} else if errors.Is(err, os.ErrNotExist) {
+			log.Printf("netboxd: no settings file at %s; using defaults", *configPath)
+		} else {
+			log.Printf("netboxd: WARNING loading -config %s failed (%v); falling back to defaults", *configPath, err)
+		}
+	}
+	if !loadedConfig || explicit["data-dir"] {
+		s.DataDir = *dataDir
+		if !loadedConfig {
+			s.SingBoxDir = filepath.Join(s.DataDir, "sing-box")
+			s.SingBoxConfig = filepath.Join(s.SingBoxDir, "config.json")
+		}
+	}
+	if !loadedConfig || explicit["proxy-port"] {
+		s.ProxyPort = *proxyPort
+	}
+	if *singBoxBin != "" {
+		s.SingBoxBin = *singBoxBin
+	}
+	s.Normalize()
+
+	listenAddr := strings.TrimSpace(*listen)
+	if listenAddr == "" {
+		listenAddr = "0.0.0.0:" + strconv.Itoa(s.ManagementPort)
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":         true,
-			"version":    version,
-			"proxy_port": *proxyPort,
-			"data_dir":   *dataDir,
-		})
-	})
-
-	srv := &http.Server{
-		Addr:              *listen,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
+	if err := bootstrapDirs(s); err != nil {
+		log.Fatalf("create data dirs: %v", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	trigger := make(chan string, 16)
+	var retryMu sync.Mutex
+	var retryTimer *time.Timer
+	scheduleTrigger := func(reason string, after time.Duration) {
+		if after <= 0 {
+			select {
+			case trigger <- reason:
+			default:
+			}
+			return
+		}
+		retryMu.Lock()
+		if retryTimer != nil {
+			retryTimer.Stop()
+		}
+		retryTimer = time.AfterFunc(after, func() {
+			select {
+			case trigger <- reason:
+			default:
+			}
+		})
+		retryMu.Unlock()
+	}
+	defer func() {
+		retryMu.Lock()
+		if retryTimer != nil {
+			retryTimer.Stop()
+		}
+		retryMu.Unlock()
+	}()
+
+	sbMgr := singbox.NewManager(s.SingBoxBin, s.SingBoxDir, s.SingBoxConfig, s.SystemctlBin, s.ProxyPort)
+	vpnMgr := vpn.NewManager(s)
+	fwdMgr := forward.NewManager(s.HostAddress, s.DataDir, []int{s.ProxyPort, s.DNSPort, s.ManagementPort})
+	if err := fwdMgr.ApplyDeclared(s.ReverseForwards); err != nil {
+		log.Printf("forward: initial declared apply error: %v", err)
+	}
+	defer fwdMgr.Close()
+
+	prefixes := append([]string{}, netwatch.DefaultPrefixes()...)
+	for name, ex := range s.VPN.Extra {
+		if !ex.Enable {
+			continue
+		}
+		if len(ex.InterfacePrefixes) > 0 {
+			prefixes = append(prefixes, ex.InterfacePrefixes...)
+		} else if name != "" {
+			prefixes = append(prefixes, name)
+		}
+	}
+	prefixes = append(prefixes, s.WatchPrefixes...)
+
+	watcher := netwatch.NewWatcher(prefixes, time.Duration(s.PollIntervalSec)*time.Second, func(_ netwatch.Snapshot) {
+		scheduleTrigger("netwatch-change", 0)
+	})
+
+	guard := singbox.NewInnerGuard(s.SystemctlBin, s.IPBin, s.NftBin, s.TransparentMode)
+	go guard.Run(ctx)
+
+	var reconcileMu sync.Mutex
+	doReconcile := func(c context.Context) (singbox.Result, error) {
+		reconcileMu.Lock()
+		defer reconcileMu.Unlock()
+		if _, err := watcher.ScanOnce(c); err != nil {
+			log.Printf("netwatch: scan before reconcile failed (using last snapshot): %v", err)
+		}
+		snap := watcher.Snapshot()
+		cidrs := append([]string(nil), snap.CIDRs...)
+		groups := []singbox.PrivateGroup{{
+			Domains: s.PrivateDomains,
+			Servers: s.PrivateDNSServers,
+		}}
+		for _, contrib := range vpnMgr.Contributions(c) {
+			cidrs = append(cidrs, contrib.CIDRs...)
+			if len(contrib.PrivateDomains) > 0 {
+				srvs := contrib.PrivateDNS
+				if len(srvs) == 0 {
+					srvs = s.PrivateDNSServers
+				}
+				groups = append(groups, singbox.PrivateGroup{Domains: contrib.PrivateDomains, Servers: srvs})
+			}
+		}
+		res, err := sbMgr.Apply(c, singbox.RenderInput{
+			Settings:      s,
+			DirectCIDRs:   cidrs,
+			PrivateGroups: groups,
+		})
+		if err != nil {
+			log.Printf("singbox: apply failed (previous running config kept): %v", err)
+		}
+		if res.NeedRetry {
+			scheduleTrigger("reload-retry", 1*time.Second)
+		}
+		if res.Reloaded {
+			guard.Kick()
+		}
+		return res, err
+	}
+
+	// Debounced reconcile loop driven by netwatch events and manual triggers.
+	debWait := time.Duration(s.DebounceMS) * time.Millisecond
+	if debWait <= 0 {
+		debWait = 600 * time.Millisecond
+	}
+	go debounce.RunLoop(ctx, debWait, trigger, func(cctx context.Context) {
+		res, _ := doReconcile(cctx)
+		if res.Changed {
+			log.Printf("singbox: reconciled config changed=%v reloaded=%v hash=%.12s", res.Changed, res.Reloaded, res.Hash)
+		}
+	})
+
+	// Initial scan & render before starting VPN daemons so base settings apply immediately.
+	scheduleTrigger("startup", 0)
+	go watcher.Run(ctx)
+
+	if err := vpnMgr.StartAll(ctx); err != nil {
+		log.Printf("vpn: some adapters reported start errors (will keep retrying where applicable): %v", err)
+	}
+
+	webSrv := web.NewServer(web.Dependencies{
+		Version:   version,
+		Settings:  s,
+		SingBox:   sbMgr,
+		Networks:  watcher,
+		VPN:       vpnMgr,
+		Forwards:  fwdMgr,
+		Reconcile: doReconcile,
+	})
+
+	srv := &http.Server{
+		Addr:              listenAddr,
+		Handler:           webSrv.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
 	go func() {
 		<-ctx.Done()
-		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		fwdMgr.Close()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
+		vpnMgr.StopAll(shutCtx)
 		_ = srv.Shutdown(shutCtx)
 	}()
 
-	log.Printf("netboxd %s listening on http://%s", version, *listen)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	log.Printf("netboxd %s listening on http://%s (mode=%s, proxy_port=%d, singbox_dir=%s)",
+		version, listenAddr, s.TransparentMode, s.ProxyPort, s.SingBoxDir)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		stop()
 		log.Fatalf("http server: %v", err)
 	}
+	// Give background cleanup a moment to finish terminating child VPN daemons.
+	time.Sleep(300 * time.Millisecond)
+}
+
+func bootstrapDirs(s config.Settings) error {
+	for _, dir := range []string{
+		filepath.Join(s.DataDir, "sing-box"),
+		filepath.Join(s.DataDir, "wireguard"),
+		filepath.Join(s.DataDir, "tailscale"),
+		filepath.Join(s.DataDir, "secrets"),
+	} {
+		mode := os.FileMode(0o700)
+		if filepath.Base(dir) == "sing-box" {
+			mode = 0o750
+		}
+		if err := os.MkdirAll(dir, mode); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(s.RunDir, 0o755); err != nil {
+		return err
+	}
+	return nil
 }

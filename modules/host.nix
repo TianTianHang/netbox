@@ -5,14 +5,7 @@ let
 
   netboxdPkg =
     if netboxdPackage != null then netboxdPackage
-    else
-      pkgs.buildGoModule {
-        pname = "netboxd";
-        version = "0.1.0";
-        src = lib.cleanSource ../.;
-        subPackages = [ "cmd/netboxd" ];
-        vendorHash = null;
-      };
+    else import ./package.nix { inherit pkgs; };
 
   # Pure, JSON-serializable settings passed into the container via specialArgs.
   # Only paths and non-secret options live here; key material is read at runtime
@@ -39,13 +32,13 @@ let
 
     vpn = {
       tailscale = {
-        inherit (cfg.vpn.tailscale) enable loginServer authKeyFile extraArgs;
+        inherit (cfg.vpn.tailscale) enable loginServer authKeyFile acceptRoutes extraArgs;
       };
       wireguard = {
-        inherit (cfg.vpn.wireguard) enable configFile useUserspace;
+        inherit (cfg.vpn.wireguard) enable configFile useUserspace interfaceName;
       };
       easytier = {
-        inherit (cfg.vpn.easytier) enable servers networkName networkSecretFile extraArgs;
+        inherit (cfg.vpn.easytier) enable servers networkName networkSecretFile ipv4 devName extraArgs;
       };
       extra = lib.mapAttrs (_: v: {
         inherit (v) enable interfacePrefixes staticCIDRs privateDomains;
@@ -257,6 +250,18 @@ let
       exit 0
     fi
 
+    # Bridge sub-second inner route churn during sing-box SIGHUP TUN recreation: re-probe once
+    # after 0.5s before tearing down an otherwise loaded active redirect. Manual `netbox off`
+    # (disableFlag) and container-down branches above still execute immediately without delay.
+    if [ "$rstate" = "active" ] && [ ! -e "${disableFlag}" ] && nft_present && rule_present; then
+      ${sleep} 0.5
+      if [ ! -e "${disableFlag}" ] \
+        && [ "$(${systemctl} is-active container@netbox.service 2>/dev/null || true)" = "active" ] \
+        && nft_present && rule_present && ${innerCheck}; then
+        exit 0
+      fi
+    fi
+
     if [ "$rstate" = "active" ] || nft_present || rule_present; then
       echo "netbox-watchdog: unhealthy redirect (unit=$rstate, nft=$(nft_present && echo 1 || echo 0), rule=$(rule_present && echo 1 || echo 0)); resetting to fail-open"
       cleanup_now
@@ -291,6 +296,7 @@ Commands:
   off [--stop-container]     Immediately unload host redirect (fail-open, direct internet); keep container
                              and VPN sessions running by default. --stop-container also stops the container.
   status                     Show container/redirect/watchdog state, data-plane health, nft counters & rules
+  reload                     Trigger immediate Netlink/VPN rescan and sing-box config reconcile + hot reload
   ui                         Print management UI URL (opens browser in graphical desktop session)
 
 Fail-open semantics: `netbox off` and container/sing-box failures always restore direct host networking.
@@ -405,6 +411,23 @@ USAGE
         echo "=== nftables table inet ${tableName} ==="
         if ! "$NFT" list table inet ${tableName} 2>/dev/null; then
           echo "(absent - fail-open / direct)"
+        fi
+
+        echo ""
+        echo "=== netboxd summary (VPN / direct CIDRs / forwards) ==="
+        if ! "$CURL" -fsS --max-time 3 "$URL/api/v1/summary" 2>/dev/null; then
+          echo "(netboxd unreachable)"
+          echo ""
+        fi
+        ;;
+
+      reload)
+        echo "netbox: requesting reconcile from $URL/api/v1/reconcile..."
+        if "$CURL" -fsS --max-time 50 -X POST "$URL/api/v1/reconcile"; then
+          echo ""
+        else
+          echo "netbox: ERROR: reconcile request failed (is netboxd reachable at $URL?)" >&2
+          exit 1
         fi
         ;;
 
@@ -605,6 +628,11 @@ in
           example = "/var/lib/netbox/secrets/tailscale-authkey";
           description = "Path inside dataDir containing the auth key. Read at runtime by netboxd/tailscaled, never placed in /nix/store.";
         };
+        acceptRoutes = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Pass --accept-routes to tailscale up so subnet routes learned from tailnet are installed (table 52) and picked up by netwatch.";
+        };
         extraArgs = lib.mkOption {
           type = lib.types.listOf lib.types.str;
           default = [ ];
@@ -627,6 +655,11 @@ in
           type = lib.types.bool;
           default = false;
           description = "Use wireguard-go userspace TUN instead of kernel WireGuard (useful on kernels lacking CONFIG_WIREGUARD).";
+        };
+        interfaceName = lib.mkOption {
+          type = lib.types.str;
+          default = "wg0";
+          description = "WireGuard interface name to create inside the container (must match wg* prefix for netwatch).";
         };
       };
 
@@ -652,6 +685,17 @@ in
           default = null;
           example = "/var/lib/netbox/secrets/easytier-secret";
           description = "File inside dataDir containing EasyTier network secret (read at runtime, never written to /nix/store).";
+        };
+        ipv4 = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "10.144.144.10/24";
+          description = "Optional static virtual IPv4 CIDR for EasyTier (passes --ipv4); leave null to use --dhcp=true.";
+        };
+        devName = lib.mkOption {
+          type = lib.types.str;
+          default = "et0";
+          description = "EasyTier TUN interface name (--dev-name, must start with et and not be eth*).";
         };
         extraArgs = lib.mkOption {
           type = lib.types.listOf lib.types.str;
@@ -734,6 +778,13 @@ in
       allowedUDPPorts = reverseUDPPorts;
     };
 
+    # Allow container-initiated reverse-forward connections to hostAddress on ANY port (including
+    # API-added runtime forwards). Scoped strictly to the point-to-point veth and hostAddress, so
+    # host LAN/WAN IPs are not exposed.
+    networking.firewall.extraInputRules = ''
+      iifname "${containerInterface}" ip daddr ${cfg.hostAddress} accept comment "netbox container reverse forwards to hostAddress"
+    '';
+
     # When users enable networking.firewall.filterForward (policy drop on forward), explicitly allow
     # container outbound traffic through ve-netbox (replies are covered by ct established/related accept).
     networking.firewall.extraForwardRules = ''
@@ -775,7 +826,23 @@ in
       };
 
       config = {
-        imports = [ ./container.nix ];
+        imports = [
+          ./container.nix
+          # Materialize enabled declarative vpn.extra daemons as systemd services inside the container.
+          # netboxd's genericAdapter only monitors their interfaces and contributes staticCIDRs/domains.
+          ({ lib, ... }: {
+            systemd.services = lib.mapAttrs'
+              (name: v: lib.nameValuePair "netbox-vpn-${name}" (lib.mkMerge [
+                v.unit
+                {
+                  description = lib.mkDefault "netbox custom VPN (${name})";
+                  after = lib.mkDefault [ "network.target" ];
+                  wantedBy = lib.mkDefault [ "multi-user.target" ];
+                }
+              ]))
+              (lib.filterAttrs (_: v: v.enable && v.unit != { }) cfg.vpn.extra);
+          })
+        ];
       };
     };
 

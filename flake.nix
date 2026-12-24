@@ -10,18 +10,7 @@
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
 
-      mkNetboxd = pkgs: pkgs.buildGoModule {
-        pname = "netboxd";
-        version = "0.1.0";
-        src = self;
-        subPackages = [ "cmd/netboxd" ];
-        vendorHash = null;
-        ldflags = [ "-s" "-w" ];
-        meta = {
-          description = "Management daemon and embedded web UI for netbox";
-          mainProgram = "netboxd";
-        };
-      };
+      mkNetboxd = pkgs: import ./modules/package.nix { inherit pkgs; };
     in
     {
       packages = forAllSystems (system:
@@ -114,8 +103,32 @@
                     extraProxiedCIDRs = [ "192.168.50.0/24" ];
                     reverseForwards = [
                       { protocol = "tcp"; listenPort = 2222; hostPort = 22; }
+                      { protocol = "udp"; listenPort = 5353; hostPort = 5353; }
                     ];
                     vpn.tailscale.enable = true;
+                    vpn.tailscale.acceptRoutes = true;
+                    vpn.wireguard = {
+                      enable = true;
+                      useUserspace = true;
+                      interfaceName = "wg0";
+                    };
+                    vpn.easytier = {
+                      enable = true;
+                      networkName = "netbox-test-net";
+                      ipv4 = "10.144.144.10/24";
+                    };
+                    vpn.extra.zt = {
+                      enable = true;
+                      interfacePrefixes = [ "zt" ];
+                      staticCIDRs = [ "10.147.20.0/24" ];
+                      privateDomains = [ ".zt.local" ];
+                      unit = {
+                        serviceConfig = {
+                          ExecStart = "${pkgs.coreutils}/bin/true";
+                          Type = "simple";
+                        };
+                      };
+                    };
                   }
                   extraCfg
                 ];
@@ -137,6 +150,22 @@
           container-toplevel = cpath;
           host-toplevel-tun = tunTop;
           container-toplevel-tun = tunCpath;
+
+          # Go unit tests with -race plus real `sing-box check` binary in Nix sandbox.
+          go-tests =
+            (mkNetboxd pkgs).overrideAttrs (old: {
+              pname = "netboxd-go-tests";
+              doCheck = true;
+              nativeCheckInputs = [ pkgs.sing-box ];
+              checkPhase = ''
+                runHook preCheck
+                export GOFLAGS=''${GOFLAGS//-trimpath/}
+                export SING_BOX_BIN=${pkgs.sing-box}/bin/sing-box
+                export HOME=$TMPDIR
+                go test -race ./...
+                runHook postCheck
+              '';
+            });
 
           # Validates both tproxy and tun nftables rules on a real LKL kernel compiled with firewall/TPROXY
           # support (works on build machines whose host kernel lacks CONFIG_NFT_TPROXY).
@@ -204,13 +233,15 @@
             assert (builtins.elem "timers.target" hcfg.systemd.timers.netbox-watchdog.wantedBy);
             assert (lib.hasInfix "iifname \"ve-netbox\"" hcfg.networking.firewall.extraForwardRules);
             assert (lib.hasInfix "iifname \"ve-netbox\" accept" hcfg.networking.firewall.extraReversePathFilterRules);
+            assert (lib.hasInfix "iifname \"ve-netbox\" ip daddr 10.233.1.1 accept" hcfg.networking.firewall.extraInputRules);
             assert (builtins.elem 22 hcfg.networking.firewall.interfaces."ve-netbox".allowedTCPPorts);
+            assert (builtins.elem 5353 hcfg.networking.firewall.interfaces."ve-netbox".allowedUDPPorts);
             assert hcfg.containers.netbox.specialArgs.netboxSettings.dataDir == "/var/lib/netbox";
             assert hcfg.containers.netbox.specialArgs.netboxSettings.transparentMode == "tproxy";
             assert tcfg.containers.netbox.specialArgs.netboxSettings.transparentMode == "tun";
             assert (lib.hasInfix "NM_UNMANAGED" hcfg.services.udev.extraRules);
             pkgs.runCommand "netbox-module-assertions" {
-              nativeBuildInputs = [ self.packages.${system}.netboxd pkgs.sing-box ];
+              nativeBuildInputs = [ self.packages.${system}.netboxd pkgs.sing-box pkgs.jq ];
             } ''
               # Artifact-level assertions on built toplevels (run inside Nix sandbox)
               grep -q "/var/lib/netbox/sing-box/config.json" ${cpath}/etc/systemd/system/sing-box.service.d/overrides.conf
@@ -221,6 +252,13 @@
               grep -q "Upholds=netbox-net.service" ${cpath}/etc/systemd/system/sing-box.service.d/overrides.conf
               grep -q "BindsTo=sing-box.service" ${cpath}/etc/systemd/system/netbox-net.service
               grep -q "ExecStopPost=" ${cpath}/etc/systemd/system/netbox-net.service
+
+              # Anti-leak blackhole ip rule must be present in both tproxy and tun netbox-net scripts
+              TPROXY_NET_START=$(awk -F= '/^ExecStart=/{print $2}' ${cpath}/etc/systemd/system/netbox-net.service)
+              TUN_NET_START=$(awk -F= '/^ExecStart=/{print $2}' ${tunCpath}/etc/systemd/system/netbox-net.service)
+              grep -q "fwmark 804 blackhole" "$TPROXY_NET_START"
+              grep -q "fwmark 805 blackhole" "$TUN_NET_START"
+              grep -q "priority 806 fwmark 805 blackhole" "$TUN_NET_START"
               test -e ${cpath}/etc/netbox/bootstrap-sing-box.json
               grep -q '"type":"tun"' ${tunCpath}/etc/netbox/bootstrap-sing-box.json
               if grep -q '"type":"tun"' ${cpath}/etc/netbox/bootstrap-sing-box.json; then
@@ -232,6 +270,50 @@
               sing-box check -c ${cpath}/etc/netbox/bootstrap-sing-box.json
               sing-box check -c ${tunCpath}/etc/netbox/bootstrap-sing-box.json
 
+              # netboxd runtime settings JSON: snake_case tags matching internal/config/config.go
+              NBJSON=$(readlink -f ${cpath}/etc/netbox/netboxd.json)
+              test -f "$NBJSON"
+              jq -e '
+                .host_address == "10.233.1.1" and
+                .local_address == "10.233.1.2" and
+                .management_port == 9090 and
+                .proxy_port == 7895 and
+                .transparent_mode == "tproxy" and
+                .intercept_dns == true and
+                (.reverse_forwards | length) == 2 and
+                (.reverse_forwards | any(.protocol == "tcp" and .listen_port == 2222 and .host_port == 22)) and
+                .vpn.tailscale.enable == true and
+                .vpn.tailscale.accept_routes == true and
+                .vpn.tailscale.login_server == "" and
+                .vpn.wireguard.enable == true and
+                .vpn.wireguard.use_userspace == true and
+                .vpn.wireguard.interface_name == "wg0" and
+                .vpn.easytier.enable == true and
+                .vpn.easytier.ipv4 == "10.144.144.10/24" and
+                .vpn.easytier.dev_name == "et0" and
+                .vpn.extra.zt.interface_prefixes == ["zt"] and
+                .vpn.extra.zt.static_cidrs == ["10.147.20.0/24"] and
+                (.sing_box_bin | test("/bin/sing-box$")) and
+                (.tailscaled_bin | test("/bin/tailscaled$")) and
+                (.wireguard_go_bin | test("/bin/wireguard-go$")) and
+                (.easytier_bin | test("/bin/easytier-core$")) and
+                (.wg_bin | test("/bin/wg$")) and
+                (.ip_bin | test("/bin/ip$")) and
+                (.nft_bin | test("/bin/nft$")) and
+                (.systemctl_bin | test("/bin/systemctl$"))
+              ' "$NBJSON" >/dev/null
+
+              # No secret strings from anywhere leak into netboxd.json (only paths allowed)
+              ! grep -qi 'BEGIN ' "$NBJSON"
+
+              # Custom VPN systemd unit materialized inside container
+              test -f ${cpath}/etc/systemd/system/netbox-vpn-zt.service
+              grep -q "ExecStart=" ${cpath}/etc/systemd/system/netbox-vpn-zt.service
+              test -L ${cpath}/etc/systemd/system/multi-user.target.wants/netbox-vpn-zt.service
+
+              # netboxd systemd unit loads config file
+              grep -q -- "-config /etc/netbox/netboxd.json" ${cpath}/etc/systemd/system/netboxd.service
+
               grep -q "ConditionPathExists=!/run/netbox/redirect-disabled" ${top}/etc/systemd/system/netbox-redirect.service
               grep -q "BindsTo=container@netbox.service" ${top}/etc/systemd/system/netbox-redirect.service
               test -e ${top}/etc/systemd/system/timers.target.wants/netbox-watchdog.timer
@@ -240,6 +322,8 @@
               grep -q -- "--bind=/var/lib/netbox" ${top}/etc/nixos-containers/netbox.conf
               grep -q -- "--bind=/dev/net/tun" ${top}/etc/nixos-containers/netbox.conf
               test -x ${top}/sw/bin/netbox
+              grep -q '/api/v1/summary' ${top}/sw/bin/netbox
+              grep -q 'reload)' ${top}/sw/bin/netbox
 
               ${self.packages.${system}.netboxd}/bin/netboxd -version
               touch $out

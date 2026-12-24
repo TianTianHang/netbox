@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>netbox 控制台</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:2rem;line-height:1.5;color:#1f2937}
+pre{background:#f3f4f6;padding:1rem;border-radius:8px;overflow:auto}
+</style>
+</head>
+<body>
+<h1>netbox</h1>
+<p>管理服务运行中。完整 Web 控制台将在阶段 4 提供，当前可访问 <a href="/api/v1/status">/api/v1/status</a>。</p>
+<pre id="out">加载中…</pre>
+<script>
+fetch('/api/v1/status').then(r=>r.json()).then(j=>{document.getElementById('out').textContent=JSON.stringify(j,null,2);}).catch(e=>{document.getElementById('out').textContent=String(e);});
+</script>
+</body>
+</html>

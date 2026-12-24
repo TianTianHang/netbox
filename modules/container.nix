@@ -14,6 +14,11 @@ let
     upstreamDNS = netboxSettings.upstreamDNS or [ "223.5.5.5" ];
     privateDomains = netboxSettings.privateDomains or [ ".ts.net" ];
     privateDNSServers = netboxSettings.privateDNSServers or [ "100.100.100.100" ];
+    interceptDNS = netboxSettings.interceptDNS or true;
+    bypassCIDRs = netboxSettings.bypassCIDRs or [ ];
+    extraProxiedCIDRs = netboxSettings.extraProxiedCIDRs or [ ];
+    reverseForwards = netboxSettings.reverseForwards or [ ];
+    vpn = netboxSettings.vpn or { };
   };
 
   singBoxPkg = config.services.sing-box.package;
@@ -22,18 +27,92 @@ let
 
   netboxdPkg =
     if netboxdPackage != null then netboxdPackage
-    else
-      pkgs.buildGoModule {
-        pname = "netboxd";
-        version = "0.1.0";
-        src = lib.cleanSource ../.;
-        subPackages = [ "cmd/netboxd" ];
-        vendorHash = null;
+    else import ./package.nix { inherit pkgs; };
+
+  strOrEmpty = v: if v == null then "" else v;
+  tsVPN = ns.vpn.tailscale or { };
+  wgVPN = ns.vpn.wireguard or { };
+  etVPN = ns.vpn.easytier or { };
+  extraVPN = ns.vpn.extra or { };
+
+  # Runtime JSON settings consumed by netboxd (must match internal/config/config.go json tags).
+  # Contains NO secret values — only file paths inside dataDir where secrets live on the host bind mount.
+  netboxdJSON = pkgs.writeText "netboxd.json" (builtins.toJSON {
+    host_address = ns.hostAddress;
+    local_address = ns.localAddress;
+    data_dir = ns.dataDir;
+    management_port = ns.managementPort;
+    proxy_port = ns.proxyPort;
+    dns_port = ns.dnsPort;
+    fakeip_range = ns.fakeIPRange;
+    transparent_mode = ns.transparentMode;
+    tun_address = ns.tunAddress;
+
+    intercept_dns = ns.interceptDNS;
+    bypass_cidrs = ns.bypassCIDRs;
+    extra_proxied_cidrs = ns.extraProxiedCIDRs;
+    private_domains = ns.privateDomains;
+    private_dns_servers = ns.privateDNSServers;
+    upstream_dns = ns.upstreamDNS;
+
+    reverse_forwards = map (r: {
+      protocol = r.protocol;
+      listen_port = r.listenPort;
+      host_port = r.hostPort;
+    }) ns.reverseForwards;
+
+    vpn = {
+      tailscale = {
+        enable = tsVPN.enable or false;
+        login_server = strOrEmpty (tsVPN.loginServer or null);
+        auth_key_file = strOrEmpty (tsVPN.authKeyFile or null);
+        accept_routes = tsVPN.acceptRoutes or true;
+        extra_args = tsVPN.extraArgs or [ ];
       };
+      wireguard = {
+        enable = wgVPN.enable or false;
+        config_file = wgVPN.configFile or "${ns.dataDir}/wireguard/wg0.conf";
+        use_userspace = wgVPN.useUserspace or false;
+        interface_name = wgVPN.interfaceName or "wg0";
+      };
+      easytier = {
+        enable = etVPN.enable or false;
+        servers = etVPN.servers or [ ];
+        network_name = strOrEmpty (etVPN.networkName or null);
+        network_secret_file = strOrEmpty (etVPN.networkSecretFile or null);
+        ipv4 = strOrEmpty (etVPN.ipv4 or null);
+        dev_name = etVPN.devName or "et0";
+        extra_args = etVPN.extraArgs or [ ];
+      };
+      extra = lib.mapAttrs (_: v: {
+        enable = v.enable or true;
+        interface_prefixes = v.interfacePrefixes or [ ];
+        static_cidrs = v.staticCIDRs or [ ];
+        private_domains = v.privateDomains or [ ];
+      }) extraVPN;
+    };
+
+    run_dir = "/run/netbox";
+    sing_box_bin = "${lib.getExe singBoxPkg}";
+    sing_box_dir = singBoxDir;
+    sing_box_config = singBoxConfig;
+    tailscaled_bin = "${pkgs.tailscale}/bin/tailscaled";
+    tailscale_bin = "${pkgs.tailscale}/bin/tailscale";
+    wg_bin = "${pkgs.wireguard-tools}/bin/wg";
+    wireguard_go_bin = "${lib.getExe pkgs.wireguard-go}";
+    easytier_bin = "${pkgs.easytier}/bin/easytier-core";
+    ip_bin = "${pkgs.iproute2}/bin/ip";
+    nft_bin = "${pkgs.nftables}/bin/nft";
+    systemctl_bin = "${pkgs.systemd}/bin/systemctl";
+  });
 
   isTproxy = ns.transparentMode == "tproxy";
   innerMark = if isTproxy then 804 else 805;
   innerTableNum = if isTproxy then 804 else 805;
+  # Anti-leak safety net: while table 805 is momentarily empty during sing-box SIGHUP TUN
+  # recreation, packets marked fwmark 805 hit this blackhole rule instead of falling through
+  # to the main routing table (which would silently bypass sing-box and leak direct).
+  innerBlackholePrio = innerTableNum + 1;
 
   ip = "${pkgs.iproute2}/bin/ip";
   ss = "${pkgs.iproute2}/bin/ss";
@@ -151,6 +230,7 @@ let
     ${nft} delete table inet netbox-in 2>/dev/null || true
     while ${ip} rule del priority 804 2>/dev/null; do :; done
     while ${ip} rule del priority 805 2>/dev/null; do :; done
+    while ${ip} rule del priority 806 2>/dev/null; do :; done
     ${ip} route flush table 804 2>/dev/null || true
     ${ip} route flush table 805 2>/dev/null || true
     exit 0
@@ -222,6 +302,11 @@ let
 
     ${ip} rule add priority ${toString innerTableNum} fwmark ${toString innerMark} table ${toString innerTableNum} 2>/dev/null || true
     ${ip} rule show | ${grep} -q '^${toString innerTableNum}:' || { echo "netbox-net: failed to install ip rule ${toString innerTableNum}" >&2; exit 1; }
+
+    # Blackhole rule right below the lookup rule: only triggers when table ${toString innerTableNum}
+    # has no matching route (e.g. nb-tun briefly recreated on SIGHUP). Never matches healthy traffic.
+    ${ip} rule add priority ${toString innerBlackholePrio} fwmark ${toString innerMark} blackhole 2>/dev/null || true
+    ${ip} rule show | ${grep} -q '^${toString innerBlackholePrio}:.*blackhole' || { echo "netbox-net: failed to install anti-leak blackhole rule ${toString innerBlackholePrio}" >&2; exit 1; }
 
     ${nft} -f ${innerNftFile}
     ${nft} list table inet netbox-in >/dev/null
@@ -303,14 +388,21 @@ in
   systemd.tmpfiles.rules = [
     "d ${ns.dataDir} 0700 root root -"
     "d ${singBoxDir} 0750 sing-box sing-box -"
+    "d ${ns.dataDir}/wireguard 0700 root root -"
+    "d ${ns.dataDir}/tailscale 0700 root root -"
+    "d ${ns.dataDir}/secrets 0700 root root -"
+    "d /run/netbox 0755 root root -"
   ];
 
   environment.etc."netbox/bootstrap-sing-box.json".source = bootstrapJSON;
+  environment.etc."netbox/netboxd.json".source = netboxdJSON;
 
   environment.systemPackages = [
-    pkgs.sing-box
+    singBoxPkg
     pkgs.tailscale
     pkgs.wireguard-tools
+    pkgs.wireguard-go
+    pkgs.easytier
     pkgs.nftables
     pkgs.iproute2
     pkgs.curl
@@ -320,13 +412,17 @@ in
     description = "netbox management daemon (sing-box renderer, VPN adapters, Web UI)";
     wantedBy = [ "multi-user.target" ];
     after = [ "network.target" "sing-box.service" ];
+    wants = [ "sing-box.service" ];
     serviceConfig = {
       Type = "simple";
       User = "root";
       Group = "root";
-      ExecStart = "${netboxdPkg}/bin/netboxd -listen 0.0.0.0:${toString ns.managementPort} -data-dir ${ns.dataDir} -proxy-port ${toString ns.proxyPort}";
+      Environment = [ "PATH=/run/current-system/sw/bin:/run/current-system/sw/sbin" ];
+      # Default KillMode=control-group ensures leftover VPN child daemons are cleaned on stop/crash.
+      ExecStart = "${netboxdPkg}/bin/netboxd -config /etc/netbox/netboxd.json -listen 0.0.0.0:${toString ns.managementPort}";
       Restart = "always";
       RestartSec = 2;
+      TimeoutStopSec = 20;
     };
   };
 
