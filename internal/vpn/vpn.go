@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +23,8 @@ import (
 )
 
 type Status struct {
+	Desired    bool     `json:"desired"`
+	Managed    bool     `json:"managed"`
 	Name       string   `json:"name"`
 	Enabled    bool     `json:"enabled"`
 	State      string   `json:"state"` // disabled, starting, running, degraded, stopped
@@ -343,13 +346,16 @@ func (g *genericAdapter) Contribution(context.Context) Contribution {
 // --- Manager ---
 
 type Manager struct {
-	mu       sync.Mutex
-	adapters []Adapter
-	started  bool
+	paused          map[string]bool
+	ctx             context.Context
+	path, systemctl string
+	mu              sync.Mutex
+	adapters        []Adapter
+	started         bool
 }
 
 func NewManager(s config.Settings) *Manager {
-	m := &Manager{}
+	m := &Manager{paused: map[string]bool{}, path: filepath.Join(s.DataDir, "paused-vpns.json"), systemctl: s.SystemctlBin}
 
 	if s.VPN.Tailscale.Enable {
 		m.adapters = append(m.adapters, newTailscaleAdapter(s))
@@ -392,8 +398,17 @@ func (m *Manager) StartAll(ctx context.Context) error {
 		return nil
 	}
 	m.started = true
+	m.ctx = ctx
 	var errs []error
 	for _, a := range m.adapters {
+		if m.paused[a.Name()] {
+			if g, ok := a.(*genericAdapter); ok && g.cfg.Managed && g.cfg.Enable {
+				if err := m.switchAdapter(ctx, a, false); err != nil {
+					errs = append(errs, err)
+				}
+			}
+			continue
+		}
 		if err := a.Start(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", a.Name(), err))
 		}
@@ -404,6 +419,7 @@ func (m *Manager) StartAll(ctx context.Context) error {
 func (m *Manager) StopAll(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.started = false
 	for i := len(m.adapters) - 1; i >= 0; i-- {
 		if err := m.adapters[i].Stop(ctx); err != nil {
 			log.Printf("vpn/%s: stop error: %v", m.adapters[i].Name(), err)
@@ -413,11 +429,21 @@ func (m *Manager) StopAll(ctx context.Context) {
 
 func (m *Manager) Statuses(ctx context.Context) []Status {
 	m.mu.Lock()
-	adapters := append([]Adapter(nil), m.adapters...)
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	adapters := m.adapters
 	out := make([]Status, 0, len(adapters))
 	for _, a := range adapters {
-		out = append(out, a.Status(ctx))
+		st := a.Status(ctx)
+		st.Desired = st.Enabled && !m.paused[a.Name()]
+		st.Managed = st.Enabled
+		if g, ok := a.(*genericAdapter); ok {
+			st.Managed = g.cfg.Managed && st.Enabled
+		}
+		if st.Enabled && !st.Desired {
+			st.State = "stopped"
+			st.Detail = "paused by operator"
+		}
+		out = append(out, st)
 	}
 	return out
 }
@@ -425,8 +451,8 @@ func (m *Manager) Statuses(ctx context.Context) []Status {
 // Contributions returns per-adapter extra CIDR and private domain/DNS hints.
 func (m *Manager) Contributions(ctx context.Context) []Contribution {
 	m.mu.Lock()
-	adapters := append([]Adapter(nil), m.adapters...)
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	adapters := m.adapters
 	out := make([]Contribution, 0, len(adapters))
 	for _, a := range adapters {
 		c := a.Contribution(ctx)

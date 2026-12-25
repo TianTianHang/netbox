@@ -15,7 +15,9 @@ import (
 )
 
 type WireGuardAdapter struct {
-	s config.Settings
+	s      config.Settings
+	worker sync.WaitGroup
+	owned  bool
 
 	mu            sync.Mutex
 	wgProc        *managedProc
@@ -67,7 +69,9 @@ func (w *WireGuardAdapter) Start(ctx context.Context) error {
 	w.cancel = cancel
 	w.mu.Unlock()
 
+	w.worker.Add(1)
 	go func() {
+		defer w.worker.Done()
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 		// Initial immediate attempt, then retry every 5s until configured, then light health checks.
@@ -88,16 +92,25 @@ func (w *WireGuardAdapter) Start(ctx context.Context) error {
 func (w *WireGuardAdapter) Stop(ctx context.Context) error {
 	w.mu.Lock()
 	cancel := w.cancel
-	proc := w.wgProc
 	w.cancel = nil
-	w.wgProc = nil
 	w.mu.Unlock()
-
 	if cancel != nil {
 		cancel()
 	}
+	w.worker.Wait()
+	w.mu.Lock()
+	proc := w.wgProc
+	w.wgProc = nil
+	w.lastHash = ""
+	w.mu.Unlock()
 	if proc != nil {
 		_ = proc.Stop(ctx)
+	}
+	if !w.s.VPN.WireGuard.UseUserspace && w.owned && w.linkExists(ctx, w.s.VPN.WireGuard.InterfaceName) {
+		if err := w.ipCmd(ctx, "link", "del", "dev", w.s.VPN.WireGuard.InterfaceName); err != nil {
+			return err
+		}
+		w.owned = false
 	}
 	w.mu.Lock()
 	w.st.State = "stopped"
@@ -180,6 +193,8 @@ func (w *WireGuardAdapter) reconcileOnce(ctx context.Context) error {
 				w.mu.Unlock()
 				return fmt.Errorf("%s", msg)
 			}
+			w.owned = true
+			w.lastHash = ""
 		}
 	} else {
 		if err := w.ensureUserspaceProc(ctx, ifName); err != nil {
@@ -252,7 +267,7 @@ func (w *WireGuardAdapter) reconcileOnce(ctx context.Context) error {
 				if n != nil {
 					ones, _ = n.Mask.Size()
 				}
-				if ones == 0 {
+				if ones < 8 || n == nil || n.IP.To4() == nil {
 					log.Printf("vpn/wireguard: skipping default AllowedIPs %s in kernel routes (protects container default route; sing-box routing handles selection)", c)
 					continue
 				}

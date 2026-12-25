@@ -12,6 +12,7 @@ import (
 )
 
 type EasyTierAdapter struct {
+	worker sync.WaitGroup
 	s      config.Settings
 	secret string
 
@@ -90,7 +91,9 @@ func (e *EasyTierAdapter) Start(ctx context.Context) error {
 	e.cancel = cancel
 	e.mu.Unlock()
 
+	e.worker.Add(1)
 	go func() {
+		defer e.worker.Done()
 		defer func() {
 			e.mu.Lock()
 			p := e.proc
@@ -172,15 +175,12 @@ func (e *EasyTierAdapter) setStatus(state, detail string) {
 func (e *EasyTierAdapter) Stop(ctx context.Context) error {
 	e.mu.Lock()
 	cancel := e.cancel
-	p := e.proc
 	e.cancel = nil
 	e.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	if p != nil {
-		_ = p.Stop(ctx)
-	}
+	e.worker.Wait()
 	e.mu.Lock()
 	e.st.State = "stopped"
 	e.st.PID = 0

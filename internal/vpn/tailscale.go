@@ -15,9 +15,10 @@ import (
 )
 
 type TailscaleAdapter struct {
-	s     config.Settings
-	sock  string
-	stDir string
+	worker sync.WaitGroup
+	s      config.Settings
+	sock   string
+	stDir  string
 
 	mu        sync.Mutex
 	proc      *managedProc
@@ -145,7 +146,9 @@ func (t *TailscaleAdapter) Start(ctx context.Context) error {
 	t.cancel = cancel
 	t.mu.Unlock()
 
+	t.worker.Add(1)
 	go func() {
+		defer t.worker.Done()
 		defer func() {
 			t.mu.Lock()
 			p := t.proc
@@ -273,17 +276,13 @@ func (t *TailscaleAdapter) setStatus(state, detail string) {
 func (t *TailscaleAdapter) Stop(ctx context.Context) error {
 	t.mu.Lock()
 	cancel := t.cancel
-	p := t.proc
 	t.cancel = nil
 	t.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	if p != nil {
-		_ = p.Stop(ctx)
-	}
+	t.worker.Wait()
 	t.mu.Lock()
-	t.proc = nil
 	t.st.State = "stopped"
 	t.st.PID = 0
 	t.mu.Unlock()

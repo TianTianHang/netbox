@@ -118,6 +118,9 @@ func main() {
 
 	sbMgr := singbox.NewManager(s.SingBoxBin, s.SingBoxDir, s.SingBoxConfig, s.SystemctlBin, s.ProxyPort)
 	vpnMgr := vpn.NewManager(s)
+	if err := vpnMgr.LoadIntent(); err != nil {
+		log.Fatal(err)
+	}
 	reserved := []int{s.ProxyPort, s.DNSPort, s.ManagementPort}
 	if s.Remote.Enable {
 		reserved = append(reserved, s.Remote.Port)

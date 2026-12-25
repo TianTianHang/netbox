@@ -86,6 +86,7 @@ let
         extra_args = etVPN.extraArgs or [ ];
       };
       extra = lib.mapAttrs (_: v: {
+        managed = v.managed or false;
         enable = v.enable or true;
         interface_prefixes = v.interfacePrefixes or [ ];
         static_cidrs = v.staticCIDRs or [ ];

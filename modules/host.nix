@@ -42,6 +42,7 @@ let
         inherit (cfg.vpn.easytier) enable servers networkName networkSecretFile ipv4 devName extraArgs;
       };
       extra = lib.mapAttrs (_: v: {
+        managed = v.unit != { };
         inherit (v) enable interfacePrefixes staticCIDRs privateDomains;
       }) cfg.vpn.extra;
     };

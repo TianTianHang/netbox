@@ -169,6 +169,29 @@ func (s *Server) handleNetworks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVPN(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		ctrl, ok := s.deps.VPN.(interface {
+			SetDesired(context.Context, string, bool) error
+		})
+		if !ok {
+			http.Error(w, "control unavailable", 503)
+			return
+		}
+		var req struct {
+			Name    string
+			Enabled *bool
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || req.Name == "" || req.Enabled == nil {
+			http.Error(w, "expected name and enabled", 400)
+			return
+		}
+		if err := ctrl.SetDesired(r.Context(), req.Name, *req.Enabled); err != nil {
+			writeJSON(w, 409, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
 		return

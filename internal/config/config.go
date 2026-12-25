@@ -17,6 +17,7 @@ type ForwardSpec struct {
 }
 
 type VPNExtraSettings struct {
+	Managed           bool     `json:"managed"`
 	Enable            bool     `json:"enable"`
 	InterfacePrefixes []string `json:"interface_prefixes"`
 	StaticCIDRs       []string `json:"static_cidrs"`
