@@ -200,11 +200,11 @@ func (m *Manager) Add(s config.ForwardSpec) error {
 		return errors.New("forward manager is stopped")
 	}
 	if m.reserved[s.ListenPort] {
-		return fmt.Errorf("listen_port %d is reserved by netbox (management/proxy/dns port)", s.ListenPort)
+		return fmt.Errorf("listen_port %d is reserved by net-box (management/proxy/dns port)", s.ListenPort)
 	}
 	for _, d := range m.declared {
 		if d.ListenPort == s.ListenPort && strings.EqualFold(d.Protocol, s.Protocol) {
-			return fmt.Errorf("%s listen_port %d is already declared declaratively via NixOS (services.netbox.reverseForwards); change it in Nix configuration instead", strings.ToUpper(s.Protocol), s.ListenPort)
+			return fmt.Errorf("%s listen_port %d is already declared declaratively via NixOS (services.net-box.reverseForwards); change it in Nix configuration instead", strings.ToUpper(s.Protocol), s.ListenPort)
 		}
 	}
 	for i, c := range m.custom {

@@ -21,7 +21,7 @@ func TestInnerGuardRouteRepairDoesNotRestartNetboxNet(t *testing.T) {
 				return "active\n", nil
 			}
 			return "inactive\n", errors.New("exit 3")
-		case strings.Contains(s, "is-active") && strings.Contains(s, "netbox-net.service"):
+		case strings.Contains(s, "is-active") && strings.Contains(s, "net-box-net.service"):
 			if activeNet {
 				return "active\n", nil
 			}
@@ -45,7 +45,7 @@ func TestInnerGuardRouteRepairDoesNotRestartNetboxNet(t *testing.T) {
 		case strings.Contains(s, "rule add priority 805 fwmark 805 table 805"):
 			missingRule = false
 			return "", nil
-		case strings.Contains(s, "restart netbox-net.service"):
+		case strings.Contains(s, "restart net-box-net.service"):
 			restartCalls++
 			return "", nil
 		}
@@ -57,7 +57,7 @@ func TestInnerGuardRouteRepairDoesNotRestartNetboxNet(t *testing.T) {
 		t.Fatalf("healthy inner should not repair: r=%v err=%v", r, err)
 	}
 
-	// Route lost on SIGHUP TUN recreation: repaired directly, netbox-net NEVER restarted
+	// Route lost on SIGHUP TUN recreation: repaired directly, net-box-net NEVER restarted
 	missingRoute = true
 	missingRule = true
 	r, err := g.CheckOnce(context.Background())
@@ -74,11 +74,11 @@ func TestInnerGuardRouteRepairDoesNotRestartNetboxNet(t *testing.T) {
 		t.Fatalf("immediate consecutive route repair should not be rate-limited: r2=%v replaces=%d restarts=%d", r2, routeReplaceCalls, restartCalls)
 	}
 
-	// netbox-net inactive (intentional fail-open): must NEVER touch routes or restart
+	// net-box-net inactive (intentional fail-open): must NEVER touch routes or restart
 	missingRoute = true
 	activeNet = false
 	if r3, _ := g.CheckOnce(context.Background()); r3 || routeReplaceCalls != 2 || restartCalls != 0 {
-		t.Fatal("guard must not touch inner routes when netbox-net is not active")
+		t.Fatal("guard must not touch inner routes when net-box-net is not active")
 	}
 	activeNet, activeSB = true, false
 	if r4, _ := g.CheckOnce(context.Background()); r4 || routeReplaceCalls != 2 || restartCalls != 0 {
@@ -102,7 +102,7 @@ func TestInnerGuardRestartsNetboxNetOnlyWhenNftMissing(t *testing.T) {
 			return "table inet netbox-in {}", nil
 		case strings.Contains(s, "route show table 805"):
 			return "default dev nb-tun\n", nil
-		case strings.Contains(s, "restart netbox-net.service"):
+		case strings.Contains(s, "restart net-box-net.service"):
 			restartCalls++
 			missingNft = false
 			return "", nil
@@ -112,7 +112,7 @@ func TestInnerGuardRestartsNetboxNetOnlyWhenNftMissing(t *testing.T) {
 
 	missingNft = true
 	if r, err := g.CheckOnce(context.Background()); !r || err != nil || restartCalls != 1 {
-		t.Fatalf("missing nft table should trigger one netbox-net restart, got r=%v err=%v restarts=%d", r, err, restartCalls)
+		t.Fatalf("missing nft table should trigger one net-box-net restart, got r=%v err=%v restarts=%d", r, err, restartCalls)
 	}
 	missingNft = true
 	if r, _ := g.CheckOnce(context.Background()); r || restartCalls != 1 {

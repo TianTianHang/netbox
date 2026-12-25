@@ -25,12 +25,12 @@ import (
 	"netbox/internal/web"
 )
 
-const version = "0.4.0"
+const version = "0.4.1"
 
 func main() {
 	listen := flag.String("listen", "", "HTTP listen address (default 0.0.0.0:<management_port from config>)")
-	configPath := flag.String("config", "/etc/netbox/netboxd.json", "JSON settings file rendered by NixOS module (optional)")
-	dataDir := flag.String("data-dir", "/var/lib/netbox", "persistent data directory (mounted from host)")
+	configPath := flag.String("config", "/etc/net-box/netboxd.json", "JSON settings file rendered by NixOS module (optional)")
+	dataDir := flag.String("data-dir", "/var/lib/net-box", "persistent data directory (mounted from host)")
 	proxyPort := flag.Int("proxy-port", 7895, "sing-box tproxy/mixed listener port inside the container")
 	singBoxBin := flag.String("sing-box-bin", "", "override sing-box binary path")
 	showVersion := flag.Bool("version", false, "print version and exit")

@@ -115,7 +115,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.collectStatus(r.Context()))
 }
 
-// handleSummary returns plain-text status consumed by host `netbox status` (no jq needed on host).
+// handleSummary returns plain-text status consumed by host `net-box status` (no jq needed on host).
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

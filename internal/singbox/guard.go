@@ -14,18 +14,18 @@ import (
 //
 // Why this exists: sing-box recreates its TUN device nb-tun on SIGHUP. The Linux kernel
 // deletes policy routing table routes bound to the old ifindex (table 805 default dev nb-tun),
-// while netbox-net.service is a oneshot BindsTo sing-box.service and therefore does not rerun
+// while net-box-net.service is a oneshot BindsTo sing-box.service and therefore does not rerun
 // on SIGHUP. InnerGuard detects that loss and idempotently repairs the route directly
-// (`ip route replace default dev nb-tun table 805`) WITHOUT restarting netbox-net.service
-// (restarting netbox-net would tear down netbox-in and cause a host-wide fail-open blip).
+// (`ip route replace default dev nb-tun table 805`) WITHOUT restarting net-box-net.service
+// (restarting net-box-net would tear down netbox-in and cause a host-wide fail-open blip).
 // Only if the netbox-in nftables table itself is missing does InnerGuard fall back to
-// restarting netbox-net.service (rate-limited). Meanwhile a companion ip-rule blackhole
-// installed by netbox-net prevents marked packets from falling through to the main table
+// restarting net-box-net.service (rate-limited). Meanwhile a companion ip-rule blackhole
+// installed by net-box-net prevents marked packets from falling through to the main table
 // while table 805 is momentarily empty.
 //
 // Safety invariants:
-//   - Only acts when BOTH sing-box.service and netbox-net.service report active. If an operator
-//     stops netbox-net or sing-box crashes (BindsTo tears down netbox-net), InnerGuard never
+//   - Only acts when BOTH sing-box.service and net-box-net.service report active. If an operator
+//     stops net-box-net or sing-box crashes (BindsTo tears down net-box-net), InnerGuard never
 //     interferes with intentional fail-open.
 //   - Never touches host networking (runs inside container netns).
 type InnerGuard struct {
@@ -108,7 +108,7 @@ func (g *InnerGuard) CheckOnce(ctx context.Context) (repaired bool, err error) {
 	if _, err := run(ctx, g.systemctlBin, "is-active", "--quiet", "sing-box.service"); err != nil {
 		return false, nil
 	}
-	if _, err := run(ctx, g.systemctlBin, "is-active", "--quiet", "netbox-net.service"); err != nil {
+	if _, err := run(ctx, g.systemctlBin, "is-active", "--quiet", "net-box-net.service"); err != nil {
 		return false, nil
 	}
 
@@ -129,11 +129,11 @@ func (g *InnerGuard) CheckOnce(ctx context.Context) (repaired bool, err error) {
 		if rules, err := run(ctx, g.ipBin, "rule", "show"); err == nil && !strings.Contains(rules, tableNum+":") {
 			_, _ = run(ctx, g.ipBin, "rule", "add", "priority", tableNum, "fwmark", tableNum, "table", tableNum)
 		}
-		log.Printf("singbox inner-guard: restored inner policy route in table %s directly (no netbox-net restart)", tableNum)
+		log.Printf("singbox inner-guard: restored inner policy route in table %s directly (no net-box-net restart)", tableNum)
 		return true, nil
 	}
 
-	// Fallback: netbox-in nftables table itself is missing -> full netbox-net restart (4s rate-limited).
+	// Fallback: netbox-in nftables table itself is missing -> full net-box-net restart (4s rate-limited).
 	g.mu.Lock()
 	if time.Since(g.lastAttempt) < 4*time.Second {
 		g.mu.Unlock()
@@ -142,11 +142,11 @@ func (g *InnerGuard) CheckOnce(ctx context.Context) (repaired bool, err error) {
 	g.lastAttempt = time.Now()
 	g.mu.Unlock()
 
-	_, _ = run(ctx, g.systemctlBin, "reset-failed", "netbox-net.service")
-	if out, err := run(ctx, g.systemctlBin, "restart", "netbox-net.service"); err != nil {
+	_, _ = run(ctx, g.systemctlBin, "reset-failed", "net-box-net.service")
+	if out, err := run(ctx, g.systemctlBin, "restart", "net-box-net.service"); err != nil {
 		return false, err
 	} else {
-		log.Printf("singbox inner-guard: restored missing netbox-in ruleset via netbox-net restart (%s)", strings.TrimSpace(out))
+		log.Printf("singbox inner-guard: restored missing netbox-in ruleset via net-box-net restart (%s)", strings.TrimSpace(out))
 	}
 	return true, nil
 }

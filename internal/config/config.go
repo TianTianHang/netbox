@@ -99,7 +99,7 @@ func DefaultSettings() Settings {
 	return Settings{
 		HostAddress:     "10.233.1.1",
 		LocalAddress:    "10.233.1.2",
-		DataDir:         "/var/lib/netbox",
+		DataDir:         "/var/lib/net-box",
 		ManagementPort:  9090,
 		ProxyPort:       7895,
 		DNSPort:         53,
@@ -112,7 +112,7 @@ func DefaultSettings() Settings {
 		PrivateDNSServers: []string{
 			"100.100.100.100",
 		},
-		RunDir:          "/run/netbox",
+		RunDir:          "/run/net-box",
 		SingBoxBin:      "sing-box",
 		TailscaledBin:   "tailscaled",
 		TailscaleBin:    "tailscale",

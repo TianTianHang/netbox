@@ -75,13 +75,13 @@ func TestBuildTailscaleUpArgsSecretNeverInArgv(t *testing.T) {
 	ts := config.TailscaleSettings{
 		Enable:       true,
 		LoginServer:  "https://headscale.example.com",
-		AuthKeyFile:  "/var/lib/netbox/secrets/ts-authkey",
+		AuthKeyFile:  "/var/lib/net-box/secrets/ts-authkey",
 		AcceptRoutes: true,
 		ExtraArgs:    []string{"--hostname=netbox"},
 	}
-	args := buildTailscaleUpArgs("/run/netbox/tailscaled.sock", ts)
+	args := buildTailscaleUpArgs("/run/net-box/tailscaled.sock", ts)
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"--accept-dns=false", "--netfilter-mode=off", "--accept-routes=true", "--timeout=15s", "--login-server=https://headscale.example.com", "--auth-key=file=/var/lib/netbox/secrets/ts-authkey"} {
+	for _, want := range []string{"--accept-dns=false", "--netfilter-mode=off", "--accept-routes=true", "--timeout=15s", "--login-server=https://headscale.example.com", "--auth-key=file=/var/lib/net-box/secrets/ts-authkey"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("tailscale up args missing %q: %s", want, joined)
 		}

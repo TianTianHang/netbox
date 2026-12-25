@@ -4,7 +4,7 @@ let
   ns = {
     hostAddress = netboxSettings.hostAddress or "10.233.1.1";
     localAddress = netboxSettings.localAddress or "10.233.1.2";
-    dataDir = netboxSettings.dataDir or "/var/lib/netbox";
+    dataDir = netboxSettings.dataDir or "/var/lib/net-box";
     managementPort = netboxSettings.managementPort or 9090;
     proxyPort = netboxSettings.proxyPort or 7895;
     dnsPort = netboxSettings.dnsPort or 53;
@@ -92,7 +92,7 @@ let
       }) extraVPN;
     };
 
-    run_dir = "/run/netbox";
+    run_dir = "/run/net-box";
     sing_box_bin = "${lib.getExe singBoxPkg}";
     sing_box_dir = singBoxDir;
     sing_box_config = singBoxConfig;
@@ -225,7 +225,7 @@ let
 
   # Inner fail-open teardown: removes container interception rules and policy routing tables.
   # sing-box's nb-tun device itself is owned by sing-box and intentionally NOT deleted here.
-  netboxNetStop = pkgs.writeShellScript "netbox-net-stop" ''
+  netboxNetStop = pkgs.writeShellScript "net-box-net-stop" ''
     set -u
     ${nft} delete table inet netbox-in 2>/dev/null || true
     while ${ip} rule del priority 804 2>/dev/null; do :; done
@@ -237,21 +237,21 @@ let
   '';
 
   # Waits for sing-box listeners (and nb-tun in tun mode) before installing inner redirect rules.
-  # Bound to sing-box.service via netbox-net.service BindsTo: if sing-box stops or crashes, systemd
-  # stops netbox-net and ExecStopPost restores inner fail-open immediately.
-  netboxNetStart = pkgs.writeShellScript "netbox-net-start" ''
+  # Bound to sing-box.service via net-box-net.service BindsTo: if sing-box stops or crashes, systemd
+  # stops net-box-net and ExecStopPost restores inner fail-open immediately.
+  netboxNetStart = pkgs.writeShellScript "net-box-net-start" ''
     set -eu
     ${netboxNetStop}
 
     trap '${netboxNetStop}' EXIT
 
     deadline=$(( $(${date} +%s) + 30 ))
-    echo "netbox-net: waiting for sing-box proxy listener on :${toString ns.proxyPort} (mode=${ns.transparentMode})..."
+    echo "net-box-net: waiting for sing-box proxy listener on :${toString ns.proxyPort} (mode=${ns.transparentMode})..."
 
     while true; do
       sstate=$(${systemctl} is-active sing-box.service 2>/dev/null || true)
       if [ "$sstate" != "active" ] && [ "$sstate" != "activating" ]; then
-        echo "netbox-net: sing-box.service state=$sstate; aborting (fail-open)" >&2
+        echo "net-box-net: sing-box.service state=$sstate; aborting (fail-open)" >&2
         exit 1
       fi
 
@@ -275,7 +275,7 @@ let
       fi
 
       if [ "$(${date} +%s)" -ge "$deadline" ]; then
-        echo "netbox-net: sing-box data plane not ready within 30s; failing open" >&2
+        echo "net-box-net: sing-box data plane not ready within 30s; failing open" >&2
         exit 1
       fi
       ${sleep} 0.5
@@ -301,18 +301,18 @@ let
     fi
 
     ${ip} rule add priority ${toString innerTableNum} fwmark ${toString innerMark} table ${toString innerTableNum} 2>/dev/null || true
-    ${ip} rule show | ${grep} -q '^${toString innerTableNum}:' || { echo "netbox-net: failed to install ip rule ${toString innerTableNum}" >&2; exit 1; }
+    ${ip} rule show | ${grep} -q '^${toString innerTableNum}:' || { echo "net-box-net: failed to install ip rule ${toString innerTableNum}" >&2; exit 1; }
 
     # Blackhole rule right below the lookup rule: only triggers when table ${toString innerTableNum}
     # has no matching route (e.g. nb-tun briefly recreated on SIGHUP). Never matches healthy traffic.
     ${ip} rule add priority ${toString innerBlackholePrio} fwmark ${toString innerMark} blackhole 2>/dev/null || true
-    ${ip} rule show | ${grep} -q '^${toString innerBlackholePrio}:.*blackhole' || { echo "netbox-net: failed to install anti-leak blackhole rule ${toString innerBlackholePrio}" >&2; exit 1; }
+    ${ip} rule show | ${grep} -q '^${toString innerBlackholePrio}:.*blackhole' || { echo "net-box-net: failed to install anti-leak blackhole rule ${toString innerBlackholePrio}" >&2; exit 1; }
 
     ${nft} -f ${innerNftFile}
     ${nft} list table inet netbox-in >/dev/null
 
     trap - EXIT
-    echo "netbox-net: inner ${ns.transparentMode} interception ACTIVE (table inet netbox-in, fwmark ${toString innerMark}, table ${toString innerTableNum})"
+    echo "net-box-net: inner ${ns.transparentMode} interception ACTIVE (table inet netbox-in, fwmark ${toString innerMark}, table ${toString innerTableNum})"
   '';
 in
 {
@@ -344,9 +344,9 @@ in
 
   systemd.services.sing-box = {
     after = [ "network.target" ];
-    # Keep netbox-net.service active for as long as sing-box is active (restarts it if needed),
-    # while netbox-net's BindsTo ensures netbox-net stops (and cleans rules) whenever sing-box stops.
-    upholds = [ "netbox-net.service" ];
+    # Keep net-box-net.service active for as long as sing-box is active (restarts it if needed),
+    # while net-box-net's BindsTo ensures net-box-net stops (and cleans rules) whenever sing-box stops.
+    upholds = [ "net-box-net.service" ];
     unitConfig = {
       StartLimitIntervalSec = 0;
     };
@@ -363,7 +363,7 @@ in
     };
   };
 
-  systemd.services.netbox-net = {
+  systemd.services.net-box-net = {
     description = "netbox container transparent interception (bound to sing-box lifecycle)";
     wantedBy = [ "multi-user.target" "sing-box.service" ];
     after = [ "sing-box.service" "network.target" ];
@@ -391,11 +391,11 @@ in
     "d ${ns.dataDir}/wireguard 0700 root root -"
     "d ${ns.dataDir}/tailscale 0700 root root -"
     "d ${ns.dataDir}/secrets 0700 root root -"
-    "d /run/netbox 0755 root root -"
+    "d /run/net-box 0755 root root -"
   ];
 
-  environment.etc."netbox/bootstrap-sing-box.json".source = bootstrapJSON;
-  environment.etc."netbox/netboxd.json".source = netboxdJSON;
+  environment.etc."net-box/bootstrap-sing-box.json".source = bootstrapJSON;
+  environment.etc."net-box/netboxd.json".source = netboxdJSON;
 
   environment.systemPackages = [
     singBoxPkg
@@ -419,7 +419,7 @@ in
       Group = "root";
       Environment = [ "PATH=/run/current-system/sw/bin:/run/current-system/sw/sbin" ];
       # Default KillMode=control-group ensures leftover VPN child daemons are cleaned on stop/crash.
-      ExecStart = "${netboxdPkg}/bin/netboxd -config /etc/netbox/netboxd.json -listen 0.0.0.0:${toString ns.managementPort}";
+      ExecStart = "${netboxdPkg}/bin/netboxd -config /etc/net-box/netboxd.json -listen 0.0.0.0:${toString ns.managementPort}";
       Restart = "always";
       RestartSec = 2;
       TimeoutStopSec = 20;

@@ -173,7 +173,7 @@ func (w *WireGuardAdapter) reconcileOnce(ctx context.Context) error {
 	if !w.s.VPN.WireGuard.UseUserspace {
 		if !w.linkExists(ctx, ifName) {
 			if err := w.ipCmd(ctx, "link", "add", ifName, "type", "wireguard"); err != nil {
-				msg := fmt.Sprintf("kernel WireGuard unavailable: %v (set services.netbox.vpn.wireguard.useUserspace = true on kernels without CONFIG_WIREGUARD)", err)
+				msg := fmt.Sprintf("kernel WireGuard unavailable: %v (set services.net-box.vpn.wireguard.useUserspace = true on kernels without CONFIG_WIREGUARD)", err)
 				w.mu.Lock()
 				w.st.State = "degraded"
 				w.st.Detail = msg

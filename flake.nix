@@ -22,6 +22,7 @@
 
       nixosModules = {
         default = ./modules/default.nix;
+        net-box = ./modules/default.nix;
         netbox = ./modules/default.nix;
       };
 
@@ -46,7 +47,7 @@
           nftRules = import ./modules/nft-rules.nix { inherit lib; };
 
           hostNftDefault = pkgs.writeText "netbox-check-host.nft" (nftRules.mkHostTable {
-            containerInterface = "ve-netbox";
+            containerInterface = "ve-net-box";
             hostAddress = "10.233.1.1";
             localAddress = "10.233.1.2";
             fakeIPRange = "198.18.0.0/15";
@@ -60,7 +61,7 @@
 
           # Edge case: empty bypass/extra lists and interceptDNS disabled must not emit `{}` sets.
           hostNftEdge = pkgs.writeText "netbox-check-host-edge.nft" (nftRules.mkHostTable {
-            containerInterface = "ve-netbox";
+            containerInterface = "ve-net-box";
             hostAddress = "10.233.1.1";
             localAddress = "10.233.1.2";
             fakeIPRange = "198.18.0.0/15";
@@ -97,7 +98,7 @@
                 # Exercise extraForwardRules path under forward policy drop as well.
                 networking.firewall.filterForward = lib.mkDefault true;
 
-                services.netbox = lib.mkMerge [
+                services.net-box = lib.mkMerge [
                   {
                     enable = true;
                     extraProxiedCIDRs = [ "192.168.50.0/24" ];
@@ -136,13 +137,35 @@
             ];
           };
 
+          customDirHost = (mkHost { dataDir = "/srv/net-box-data"; }).config;
+
+          # Upstream DCIM NetBox enabled simultaneously with services.net-box (no disabledModules).
+          coexistSystem = nixpkgs.lib.nixosSystem {
+            inherit system;
+            modules = [
+              self.nixosModules.default
+              ({ ... }: {
+                system.stateVersion = "25.11";
+                boot.isContainer = true;
+                services.net-box = {
+                  enable = true;
+                  transparentMode = "tun";
+                };
+                services.netbox = {
+                  enable = true;
+                  secretKeyFile = "/run/secrets/netbox-dcim-secret";
+                };
+              })
+            ];
+          };
+
           hostSystem = mkHost { transparentMode = "tproxy"; };
           hostSystemTun = mkHost { transparentMode = "tun"; };
 
           hcfg = hostSystem.config;
           tcfg = hostSystemTun.config;
-          cpath = hcfg.containers.netbox.path;
-          tunCpath = tcfg.containers.netbox.path;
+          cpath = hcfg.containers.net-box.path;
+          tunCpath = tcfg.containers.net-box.path;
           top = hcfg.system.build.toplevel;
           tunTop = tcfg.system.build.toplevel;
         in {
@@ -192,7 +215,7 @@
               EOF
               grep -q 'type route hook output' host.txt
               grep -q 'masquerade' host.txt
-              grep -q 've-netbox' host.txt
+              grep -q 've-net-box' host.txt
 
               "$NFT" -i > host-edge.txt <<EOF
               include "${hostNftEdge}"
@@ -217,61 +240,73 @@
             '';
 
           module-assertions =
-            assert hcfg.containers.netbox.privateNetwork == true;
-            assert hcfg.containers.netbox.hostAddress == "10.233.1.1";
-            assert hcfg.containers.netbox.localAddress == "10.233.1.2";
-            assert hcfg.containers.netbox.bindMounts."/var/lib/netbox".hostPath == "/var/lib/netbox";
-            assert hcfg.containers.netbox.bindMounts."/var/lib/netbox".isReadOnly == false;
-            assert hcfg.containers.netbox.privateUsers == "no";
-            assert hcfg.containers.netbox.enableTun == true;
+            # Force full module merge and NixOS assertion evaluation of the coexist toplevel.
+            assert (coexistSystem.config.systemd.services.netbox.serviceConfig.User == "netbox");
+            assert (coexistSystem.config.services.netbox.dataDir != coexistSystem.config.services.net-box.dataDir);
+            assert coexistSystem.config.services.netbox.dataDir == "/var/lib/netbox";
+            assert coexistSystem.config.services.net-box.dataDir == "/var/lib/net-box";
+            assert (coexistSystem.config.systemd.services ? netbox);
+            assert (coexistSystem.config.systemd.services ? net-box-redirect);
+            assert (coexistSystem.config.containers ? net-box);
+            assert (customDirHost.containers.net-box.bindMounts."/srv/net-box-data".hostPath == "/srv/net-box-data");
+            assert (customDirHost.containers.net-box.bindMounts."/srv/net-box-data".mountPoint == "/srv/net-box-data");
+            assert (lib.hasInfix "--bind=/srv/net-box-data" (builtins.readFile customDirHost.environment.etc."nixos-containers/net-box.conf".source));
+            assert (builtins.deepSeq coexistSystem.config.system.build.toplevel.drvPath true);
+            assert hcfg.containers.net-box.privateNetwork == true;
+            assert hcfg.containers.net-box.hostAddress == "10.233.1.1";
+            assert hcfg.containers.net-box.localAddress == "10.233.1.2";
+            assert hcfg.containers.net-box.bindMounts."/var/lib/net-box".hostPath == "/var/lib/net-box";
+            assert hcfg.containers.net-box.bindMounts."/var/lib/net-box".isReadOnly == false;
+            assert hcfg.containers.net-box.privateUsers == "no";
+            assert hcfg.containers.net-box.enableTun == true;
             assert hcfg.boot.enableContainers == true;
-            assert (builtins.elem "CAP_NET_ADMIN" hcfg.containers.netbox.additionalCapabilities);
-            assert hcfg.systemd.services.netbox-redirect.bindsTo == [ "container@netbox.service" ];
-            assert hcfg.systemd.services.netbox-redirect.partOf == [ "container@netbox.service" ];
-            assert hcfg.systemd.services.netbox-redirect.unitConfig.ConditionPathExists == "!/run/netbox/redirect-disabled";
-            assert hcfg.systemd.timers.netbox-watchdog.timerConfig.OnUnitActiveSec == "3s";
-            assert (builtins.elem "timers.target" hcfg.systemd.timers.netbox-watchdog.wantedBy);
-            assert (lib.hasInfix "iifname \"ve-netbox\"" hcfg.networking.firewall.extraForwardRules);
-            assert (lib.hasInfix "iifname \"ve-netbox\" accept" hcfg.networking.firewall.extraReversePathFilterRules);
-            assert (lib.hasInfix "iifname \"ve-netbox\" ip daddr 10.233.1.1 accept" hcfg.networking.firewall.extraInputRules);
-            assert (builtins.elem 22 hcfg.networking.firewall.interfaces."ve-netbox".allowedTCPPorts);
-            assert (builtins.elem 5353 hcfg.networking.firewall.interfaces."ve-netbox".allowedUDPPorts);
-            assert hcfg.containers.netbox.specialArgs.netboxSettings.dataDir == "/var/lib/netbox";
-            assert hcfg.containers.netbox.specialArgs.netboxSettings.transparentMode == "tproxy";
-            assert tcfg.containers.netbox.specialArgs.netboxSettings.transparentMode == "tun";
+            assert (builtins.elem "CAP_NET_ADMIN" hcfg.containers.net-box.additionalCapabilities);
+            assert hcfg.systemd.services.net-box-redirect.bindsTo == [ "container@net-box.service" ];
+            assert hcfg.systemd.services.net-box-redirect.partOf == [ "container@net-box.service" ];
+            assert hcfg.systemd.services.net-box-redirect.unitConfig.ConditionPathExists == "!/run/net-box/redirect-disabled";
+            assert hcfg.systemd.timers.net-box-watchdog.timerConfig.OnUnitActiveSec == "3s";
+            assert (builtins.elem "timers.target" hcfg.systemd.timers.net-box-watchdog.wantedBy);
+            assert (lib.hasInfix "iifname \"ve-net-box\"" hcfg.networking.firewall.extraForwardRules);
+            assert (lib.hasInfix "iifname \"ve-net-box\" accept" hcfg.networking.firewall.extraReversePathFilterRules);
+            assert (lib.hasInfix "iifname \"ve-net-box\" ip daddr 10.233.1.1 accept" hcfg.networking.firewall.extraInputRules);
+            assert (builtins.elem 22 hcfg.networking.firewall.interfaces."ve-net-box".allowedTCPPorts);
+            assert (builtins.elem 5353 hcfg.networking.firewall.interfaces."ve-net-box".allowedUDPPorts);
+            assert hcfg.containers.net-box.specialArgs.netboxSettings.dataDir == "/var/lib/net-box";
+            assert hcfg.containers.net-box.specialArgs.netboxSettings.transparentMode == "tproxy";
+            assert tcfg.containers.net-box.specialArgs.netboxSettings.transparentMode == "tun";
             assert (lib.hasInfix "NM_UNMANAGED" hcfg.services.udev.extraRules);
             pkgs.runCommand "netbox-module-assertions" {
               nativeBuildInputs = [ self.packages.${system}.netboxd pkgs.sing-box pkgs.jq ];
             } ''
               # Artifact-level assertions on built toplevels (run inside Nix sandbox)
-              grep -q "/var/lib/netbox/sing-box/config.json" ${cpath}/etc/systemd/system/sing-box.service.d/overrides.conf
+              grep -q "/var/lib/net-box/sing-box/config.json" ${cpath}/etc/systemd/system/sing-box.service.d/overrides.conf
               if grep -q 'RUNTIME_DIRECTORY} run' ${cpath}/etc/systemd/system/sing-box.service.d/overrides.conf; then
                 echo "sing-box must not use /run/sing-box NixOS default config path" >&2
                 exit 1
               fi
-              grep -q "Upholds=netbox-net.service" ${cpath}/etc/systemd/system/sing-box.service.d/overrides.conf
-              grep -q "BindsTo=sing-box.service" ${cpath}/etc/systemd/system/netbox-net.service
-              grep -q "ExecStopPost=" ${cpath}/etc/systemd/system/netbox-net.service
+              grep -q "Upholds=net-box-net.service" ${cpath}/etc/systemd/system/sing-box.service.d/overrides.conf
+              grep -q "BindsTo=sing-box.service" ${cpath}/etc/systemd/system/net-box-net.service
+              grep -q "ExecStopPost=" ${cpath}/etc/systemd/system/net-box-net.service
 
-              # Anti-leak blackhole ip rule must be present in both tproxy and tun netbox-net scripts
-              TPROXY_NET_START=$(awk -F= '/^ExecStart=/{print $2}' ${cpath}/etc/systemd/system/netbox-net.service)
-              TUN_NET_START=$(awk -F= '/^ExecStart=/{print $2}' ${tunCpath}/etc/systemd/system/netbox-net.service)
+              # Anti-leak blackhole ip rule must be present in both tproxy and tun net-box-net scripts
+              TPROXY_NET_START=$(awk -F= '/^ExecStart=/{print $2}' ${cpath}/etc/systemd/system/net-box-net.service)
+              TUN_NET_START=$(awk -F= '/^ExecStart=/{print $2}' ${tunCpath}/etc/systemd/system/net-box-net.service)
               grep -q "fwmark 804 blackhole" "$TPROXY_NET_START"
               grep -q "fwmark 805 blackhole" "$TUN_NET_START"
               grep -q "priority 806 fwmark 805 blackhole" "$TUN_NET_START"
-              test -e ${cpath}/etc/netbox/bootstrap-sing-box.json
-              grep -q '"type":"tun"' ${tunCpath}/etc/netbox/bootstrap-sing-box.json
-              if grep -q '"type":"tun"' ${cpath}/etc/netbox/bootstrap-sing-box.json; then
+              test -e ${cpath}/etc/net-box/bootstrap-sing-box.json
+              grep -q '"type":"tun"' ${tunCpath}/etc/net-box/bootstrap-sing-box.json
+              if grep -q '"type":"tun"' ${cpath}/etc/net-box/bootstrap-sing-box.json; then
                 echo "tproxy container bootstrap must not contain tun inbound" >&2
                 exit 1
               fi
 
               # Validate sing-box 1.12 config templates with the real binary
-              sing-box check -c ${cpath}/etc/netbox/bootstrap-sing-box.json
-              sing-box check -c ${tunCpath}/etc/netbox/bootstrap-sing-box.json
+              sing-box check -c ${cpath}/etc/net-box/bootstrap-sing-box.json
+              sing-box check -c ${tunCpath}/etc/net-box/bootstrap-sing-box.json
 
               # netboxd runtime settings JSON: snake_case tags matching internal/config/config.go
-              NBJSON=$(readlink -f ${cpath}/etc/netbox/netboxd.json)
+              NBJSON=$(readlink -f ${cpath}/etc/net-box/netboxd.json)
               test -f "$NBJSON"
               jq -e '
                 .host_address == "10.233.1.1" and
@@ -307,23 +342,25 @@
               ! grep -qi 'BEGIN ' "$NBJSON"
 
               # Custom VPN systemd unit materialized inside container
-              test -f ${cpath}/etc/systemd/system/netbox-vpn-zt.service
-              grep -q "ExecStart=" ${cpath}/etc/systemd/system/netbox-vpn-zt.service
-              test -L ${cpath}/etc/systemd/system/multi-user.target.wants/netbox-vpn-zt.service
+              test -f ${cpath}/etc/systemd/system/net-box-vpn-zt.service
+              grep -q "ExecStart=" ${cpath}/etc/systemd/system/net-box-vpn-zt.service
+              test -L ${cpath}/etc/systemd/system/multi-user.target.wants/net-box-vpn-zt.service
 
               # netboxd systemd unit loads config file
-              grep -q -- "-config /etc/netbox/netboxd.json" ${cpath}/etc/systemd/system/netboxd.service
+              grep -q -- "-config /etc/net-box/netboxd.json" ${cpath}/etc/systemd/system/netboxd.service
 
-              grep -q "ConditionPathExists=!/run/netbox/redirect-disabled" ${top}/etc/systemd/system/netbox-redirect.service
-              grep -q "BindsTo=container@netbox.service" ${top}/etc/systemd/system/netbox-redirect.service
-              test -e ${top}/etc/systemd/system/timers.target.wants/netbox-watchdog.timer
+              grep -q "ConditionPathExists=!/run/net-box/redirect-disabled" ${top}/etc/systemd/system/net-box-redirect.service
+              grep -q "BindsTo=container@net-box.service" ${top}/etc/systemd/system/net-box-redirect.service
+              test -e ${top}/etc/systemd/system/timers.target.wants/net-box-watchdog.timer
 
-              grep -q "PRIVATE_NETWORK=1" ${top}/etc/nixos-containers/netbox.conf
-              grep -q -- "--bind=/var/lib/netbox" ${top}/etc/nixos-containers/netbox.conf
-              grep -q -- "--bind=/dev/net/tun" ${top}/etc/nixos-containers/netbox.conf
-              test -x ${top}/sw/bin/netbox
-              grep -q '/api/v1/summary' ${top}/sw/bin/netbox
-              grep -q 'reload)' ${top}/sw/bin/netbox
+              grep -q "PRIVATE_NETWORK=1" ${top}/etc/nixos-containers/net-box.conf
+              grep -q -- "--bind=/var/lib/net-box" ${top}/etc/nixos-containers/net-box.conf
+              ! test -e ${top}/etc/nixos-containers/netbox.conf
+              ! test -e ${top}/sw/bin/netbox
+              grep -q -- "--bind=/dev/net/tun" ${top}/etc/nixos-containers/net-box.conf
+              test -x ${top}/sw/bin/net-box
+              grep -q '/api/v1/summary' ${top}/sw/bin/net-box
+              grep -q 'reload)' ${top}/sw/bin/net-box
 
               ${self.packages.${system}.netboxd}/bin/netboxd -version
               touch $out

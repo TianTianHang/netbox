@@ -21,10 +21,10 @@ in
   # Host-side table inet netbox:
   # - output (type route): marks host-originated IPv4 TCP/UDP (plus DNS 53 before RFC1918 bypass so
   #   host FakeIP works even when /etc/resolv.conf points at a LAN router, without editing resolv.conf).
-  #   Setting oifname { lo, ve-netbox } return prevents touching loopback/host-local or container traffic.
-  # - prerouting: strips fwmark from packets arriving FROM ve-netbox so hairpin/forwarded container
+  #   Setting oifname { lo, ve-net-box } return prevents touching loopback/host-local or container traffic.
+  # - prerouting: strips fwmark from packets arriving FROM ve-net-box so hairpin/forwarded container
   #   traffic never re-matches host fwmark 803 policy routing (critical anti-loop rule).
-  # - postrouting: masquerades container-originated forwarded egress on ANY non-ve-netbox/non-lo interface
+  # - postrouting: masquerades container-originated forwarded egress on ANY non-ve-net-box/non-lo interface
   #   (does not hardcode eth0/wlan0, so switching networks via nmtui keeps working).
   mkHostTable =
     { containerInterface

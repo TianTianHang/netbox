@@ -296,7 +296,7 @@ func (d *disabledAdapter) Status(context.Context) Status {
 func (d *disabledAdapter) Contribution(context.Context) Contribution { return Contribution{} }
 
 // genericAdapter represents a declarative vpn.extra integration. Its daemon is started and
-// supervised by systemd inside the container (netbox-vpn-<name>.service), while netwatch
+// supervised by systemd inside the container (net-box-vpn-<name>.service), while netwatch
 // watches its interfacePrefixes and netboxd contributes staticCIDRs/privateDomains.
 type genericAdapter struct {
 	name   string

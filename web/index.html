@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>netbox 控制台 · 透明代理与组网管理</title>
+<title>net-box 控制台 · 透明代理与组网管理</title>
 <style>
   :root {
     --bg: #f5f7fb;
@@ -199,7 +199,7 @@
         </svg>
       </div>
       <div>
-        <h1>netbox 控制台 <span class="pill pill-blue" id="ver-pill">…</span></h1>
+        <h1>net-box 控制台 <span class="pill pill-blue" id="ver-pill">…</span></h1>
         <div class="subtitle">容器内透明代理 · 多虚拟组网（Tailscale / WireGuard / EasyTier）· 反向端口映射</div>
       </div>
     </div>
@@ -252,7 +252,7 @@
   <section class="card" aria-labelledby="vpn-h">
     <div class="sec-head">
       <h2 id="vpn-h">组网适配器状态 <span class="count" id="vpn-count"></span></h2>
-      <span class="muted" style="font-size:12px">仅报告 netboxd 视角；宿主引流开关请用 <code class="mono">netbox status</code> 查看</span>
+      <span class="muted" style="font-size:12px">仅报告 netboxd 视角；宿主引流开关请用 <code class="mono">net-box status</code> 查看</span>
     </div>
     <div class="vpn-grid" id="vpn-grid"><div class="empty">正在加载组网状态…</div></div>
   </section>
@@ -283,7 +283,7 @@
       <input type="number" id="fwd-hp" min="1" max="65535" required placeholder="宿主目标端口（如 22）" aria-label="宿主目标端口">
       <button type="submit" class="primary" id="fwd-submit">添加动态映射</button>
     </form>
-    <div class="hint">提示：动态映射持久化在 dataDir 下的 <code class="mono">reverse-forwards.json</code>（权限 0600），netboxd 重启后自动恢复。NixOS 声明式映射（来源 <code class="mono">nixos</code>）受保护不可在此删除；保留端口（代理/DNS/管理端口）禁止占用。`netbox off` 不影响反向映射。</div>
+    <div class="hint">提示：动态映射持久化在 dataDir 下的 <code class="mono">reverse-forwards.json</code>（权限 0600），netboxd 重启后自动恢复。NixOS 声明式映射（来源 <code class="mono">nixos</code>）受保护不可在此删除；保留端口（代理/DNS/管理端口）禁止占用。<code class="mono">net-box off</code> 不影响反向映射。</div>
   </section>
 
   <!-- 分流与接口 -->
@@ -322,7 +322,7 @@
     <a href="/api/v1/networks" target="_blank" rel="noopener">/api/v1/networks</a>
     <a href="/api/v1/vpn" target="_blank" rel="noopener">/api/v1/vpn</a>
     <a href="/api/v1/forwards" target="_blank" rel="noopener">/api/v1/forwards</a>
-    <span style="margin-left:auto">CLI：<code class="mono">netbox on | off | status | reload | ui</code></span>
+    <span style="margin-left:auto">CLI：<code class="mono">net-box on | off | status | reload | ui</code></span>
   </footer>
 </div>
 
@@ -464,7 +464,7 @@
     var fws = list(st.reverse_forwards);
     $("fwd-count").textContent = "(" + fws.length + ")";
     if (!fws.length) {
-      $("fwd-tbody").innerHTML = '<tr><td colspan="8" class="empty">暂无反向映射，可在下方添加或配置 services.netbox.reverseForwards</td></tr>';
+      $("fwd-tbody").innerHTML = '<tr><td colspan="8" class="empty">暂无反向映射，可在下方添加或配置 services.net-box.reverseForwards</td></tr>';
     } else {
       $("fwd-tbody").innerHTML = fws.map(function (f) {
         var proto = String(f.protocol || "").toUpperCase();

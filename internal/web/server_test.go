@@ -146,7 +146,7 @@ func TestServerEndpoints(t *testing.T) {
 	for _, want := range []string{
 		"/api/v1/status", "/api/v1/reconcile", "/api/v1/forwards",
 		"reverse_forwards", "direct_cidrs", "private_domains", "reload_count",
-		"listen_port", "host_port",
+		"listen_port", "host_port", "net-box 控制台", "net-box on | off | status | reload | ui",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("embedded console HTML missing expected marker %q", want)
@@ -190,7 +190,7 @@ func TestServerEndpoints(t *testing.T) {
 		t.Fatalf("POST /api/v1/status should be 405, got %d", code)
 	}
 
-	// /api/v1/summary (plain text for `netbox status`)
+	// /api/v1/summary (plain text for `net-box status`)
 	code, ct, body = doReq(t, http.MethodGet, base+"/api/v1/summary", nil)
 	if code != http.StatusOK || !strings.Contains(ct, "text/plain") {
 		t.Fatalf("summary failed: %d %s", code, ct)
