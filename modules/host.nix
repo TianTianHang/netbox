@@ -70,6 +70,8 @@ let
     management_port = cfg.managementPort;
     dns_port = cfg.dnsPort;
     nft_bin = nft;
+    systemctl_bin = systemctl;
+    upstream_dns = cfg.upstreamDNS;
     fakeip_range = cfg.fakeIPRange;
     bypass_cidrs = cfg.bypassCIDRs;
     extra_proxied_cidrs = cfg.extraProxiedCIDRs;
@@ -430,6 +432,7 @@ in
     };
 
     routing = {
+      guardPort = lib.mkOption { type = lib.types.port; default = 19553; description = "Loopback socket for the public DNS outage filter."; };
       protectedCIDRs = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
       excludeCIDRs = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
       priorities = lib.mkOption { type = lib.types.attrsOf (lib.types.listOf lib.types.str); default = { }; };
@@ -825,11 +828,39 @@ in
       };
     };
 
+    # Only socket-activated during DNS outages. The filter has no access
+    # to VPN state or privileges to change host routing.
+    users.groups.net-box-guard = { };
+    users.users.net-box-guard = {
+      isSystemUser = true;
+      group = "net-box-guard";
+    };
+    systemd.sockets.net-box-dns-guard = lib.mkIf cfg.interceptDNS {
+      wantedBy = [ "sockets.target" ];
+      before = [ "net-box-guard.service" ];
+      socketConfig = {
+        ListenStream = "127.0.0.1:${toString cfg.routing.guardPort}";
+        ListenDatagram = "127.0.0.1:${toString cfg.routing.guardPort}";
+      };
+    };
+    systemd.services.net-box-dns-guard = lib.mkIf cfg.interceptDNS {
+      requires = [ "net-box-dns-guard.socket" ];
+      serviceConfig = {
+        ExecStart = "${plane} -dns-guard";
+        User = "net-box-guard";
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        MemoryMax = "96M";
+        Restart = "on-failure";
+      };
+    };
     # Keep protection independent of the container and proxy lifetimes.
     systemd.services.net-box-guard = {
       wantedBy = [ "multi-user.target" ];
       before = [ "container@net-box.service" "net-box-redirect.service" "net-box-watchdog.service" ];
-      after = [ "nftables.service" ];
+      after = [ "nftables.service" ] ++ lib.optional cfg.interceptDNS "net-box-dns-guard.socket";
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;

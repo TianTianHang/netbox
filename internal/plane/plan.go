@@ -149,6 +149,14 @@ func plan(s config.Settings, history History, states []vpn.Status, snap netwatch
 
 func innerRules(s config.Settings, routes []Route) string {
 	var choose, guard, nat, marks strings.Builder
+	// Only local DNS may go to a LAN resolver via eth0. VPN DNS must never
+	// follow the ordinary default route, including during manual pauses.
+	for _, ip := range s.PrivateDNSServers {
+		fmt.Fprintf(&guard, "oifname \"eth0\" ip daddr %s meta l4proto { tcp, udp } th dport 53 drop\n", ip)
+	}
+	for _, ip := range s.Routing.LocalDNS {
+		fmt.Fprintf(&marks, "ip daddr %s meta l4proto { tcp, udp } th dport 53 return\n", ip)
+	}
 	seen := map[int]bool{}
 	for _, r := range routes {
 		first := 0
@@ -173,12 +181,20 @@ func innerRules(s config.Settings, routes []Route) string {
 			fmt.Fprintf(&choose, "ip daddr %s meta mark set %d ct mark set %d return\n", r.CIDR, first, first)
 		}
 	}
+	dns := ""
+	if s.InterceptDNS {
+		dns = "meta l4proto { tcp, udp } th dport 53 return"
+	}
 	return fmt.Sprintf(`chain select_path {
  ip daddr { %s, %s, 127.0.0.0/8 } return
  %s}
 chain incoming {
  type filter hook prerouting priority -155; policy accept;
- meta nfproto ipv4 iifname "eth0" meta mark set 0 jump select_path
+ meta nfproto != ipv4 return
+ iifname != "eth0" return
+ meta mark set 0
+ %s
+ jump select_path
 }
 chain outgoing {
  type route hook output priority -155; policy accept;
@@ -194,5 +210,5 @@ chain verify {
 chain vpn_nat {
  type nat hook postrouting priority srcnat; policy accept;
  meta nfproto != ipv4 return
- %s}`, s.HostAddress, s.LocalAddress, choose.String(), marks.String(), guard.String(), nat.String())
+ %s}`, s.HostAddress, s.LocalAddress, choose.String(), dns, marks.String(), guard.String(), nat.String())
 }

@@ -125,6 +125,8 @@ func TestLinuxPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.Routing.GuardUID = 992
+	s.Routing.GuardPort = 19553
 	for _, mode := range [][2]bool{{true, true}, {false, true}, {false, false}} {
 		if err := k.commit(ctx, hostRules(s, nil, []string{"10.42.0.0/16"}, id, mode[0], mode[1]), map[string]bool{"host": true}); err != nil {
 			t.Fatal(err)

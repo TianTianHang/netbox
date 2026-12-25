@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -153,5 +154,64 @@ func TestManagerRealSingBoxCheck(t *testing.T) {
 	now, _ := os.ReadFile(cfgPath)
 	if string(prev) != string(now) {
 		t.Fatal("config.json changed after real sing-box check failure")
+	}
+}
+
+func TestFailedHUPRestoresPreviousFile(t *testing.T) {
+	d := t.TempDir()
+	file := filepath.Join(d, "config.json")
+	m := NewManager("", d, file, "", 7895)
+	fail := false
+	m.SetHooks(func(context.Context, string) error { return nil }, func() int { return 42 }, func(int) error {
+		if fail {
+			return errors.New("signal rejected")
+		}
+		return nil
+	})
+	m.SetReadyFn(func() bool { return true })
+	s := config.DefaultSettings()
+	s.SingBoxDir = d
+	if _, err := m.Apply(context.Background(), RenderInput{Settings: s}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(file)
+	fail = true
+	s.ProxyPort++
+	r, err := m.Apply(context.Background(), RenderInput{Settings: s})
+	if err == nil || r.Applied || !r.NeedRetry {
+		t.Fatal(r, err)
+	}
+	after, _ := os.ReadFile(file)
+	if string(before) != string(after) {
+		t.Fatal("failed HUP left new config on disk")
+	}
+}
+
+func TestPrivateProxyResolverAndNoReloadOnRouteChange(t *testing.T) {
+	bin := os.Getenv("SING_BOX_BIN")
+	if bin == "" {
+		t.Skip("SING_BOX_BIN not set")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "config.json")
+	m := NewManager(bin, dir, file, "", 7895)
+	m.SetHooks(nil, func() int { return 42 }, func(int) error { return nil })
+	m.SetReadyFn(func() bool { return true })
+	s := config.DefaultSettings()
+	s.Routing.Enabled = true
+	s.SingBoxDir = dir
+	overlay := `{"outbounds":[{"type":"socks","tag":"mesh","server":"proxy.ts.net","server_port":1080}],"route_rules":[{"domain_suffix":["example.com"],"action":"route","outbound":"mesh"}],"final":"mesh"}`
+	if err := os.WriteFile(filepath.Join(dir, "outbounds.json"), []byte(overlay), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []string{"10.20.0.0/16", "10.31.0.0/16"} {
+		r, err := m.Apply(context.Background(), RenderInput{Settings: s, DirectCIDRs: []string{c}})
+		if err != nil || r.Reloaded != (i == 0) {
+			t.Fatal(i, r, err)
+		}
+	}
+	b, _ := os.ReadFile(file)
+	if !strings.Contains(string(b), `"domain_resolver": "private-dns-1-1"`) {
+		t.Fatal("private proxy resolved via bootstrap")
 	}
 }

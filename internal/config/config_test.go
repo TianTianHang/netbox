@@ -38,3 +38,18 @@ func TestLoadAndNormalize(t *testing.T) {
 		t.Fatalf("VPN interface defaults mismatch: %+v", s.VPN)
 	}
 }
+
+func TestRejectInvalidPolicy(t *testing.T) {
+	for _, c := range []string{"0.0.0.0/0", "::/0", "0.0.0.0/1", "10.0.0.1/24", "x"} {
+		s := DefaultSettings()
+		s.Routing.Priorities = map[string][]string{c: {"a"}}
+		if err := s.Validate(); err == nil {
+			t.Fatal(c)
+		}
+	}
+	s := DefaultSettings()
+	s.Routing.Probes = map[string]string{"a": "resolver.example:443"}
+	if s.Validate() == nil {
+		t.Fatal("probes must be literal IPv4 endpoints")
+	}
+}

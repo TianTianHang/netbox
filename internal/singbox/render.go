@@ -37,6 +37,7 @@ type Result struct {
 //   - [ { ... outbound ... }, ... ]
 //   - { "outbounds": [ ... ], "final": "optional-outbound-tag" }
 type UserOverlay struct {
+	Rules     []map[string]any `json:"route_rules"`
 	Outbounds []map[string]any `json:"outbounds"`
 	Final     string           `json:"final"`
 }
@@ -186,7 +187,7 @@ func CompactCIDRs(cidrs []string, fakeIPRange string) []string {
 			continue
 		}
 		ones, bits := n.Mask.Size()
-		if bits != 32 || ones == 0 {
+		if bits != 32 || ones < 8 {
 			continue
 		}
 		n.IP = n.IP.Mask(n.Mask)
@@ -232,6 +233,9 @@ func CompactCIDRs(cidrs []string, fakeIPRange string) []string {
 func Render(in RenderInput) ([]byte, []string, []string, error) {
 	s := in.Settings
 	groups := buildPrivateGroups(in)
+	if s.Routing.Enabled {
+		in.DirectCIDRs = nil
+	}
 	directCIDRs := CompactCIDRs(in.DirectCIDRs, s.FakeIPRange)
 
 	// Collect all private domains for route direct rule and status reporting.
@@ -327,6 +331,23 @@ func Render(in RenderInput) ([]byte, []string, []string, error) {
 		if _, dup := tags[tag]; dup {
 			return nil, nil, nil, fmt.Errorf("outbounds.json: duplicate outbound tag %q", tag)
 		}
+		// The default outbound resolver is public. Pin private upstream
+		// hostnames to their DNS group even when resolving a proxy endpoint.
+		if server, ok := ob["server"].(string); ok && net.ParseIP(server) == nil {
+			resolved := false
+			for i, g := range groups {
+				for _, suffix := range g.Domains {
+					if domainCoveredBy(strings.TrimSuffix(server, "."), suffix) {
+						ob["domain_resolver"] = fmt.Sprintf("private-dns-%d-1", i+1)
+						resolved = true
+						break
+					}
+				}
+				if resolved {
+					break
+				}
+			}
+		}
 		tags[tag] = struct{}{}
 		outbounds = append(outbounds, ob)
 	}
@@ -358,6 +379,7 @@ func Render(in RenderInput) ([]byte, []string, []string, error) {
 		})
 	}
 
+	routeRules = append(routeRules, overlay.Rules...)
 	doc := map[string]any{
 		"log": map[string]any{
 			"level":     "info",

@@ -46,29 +46,17 @@
 
           nftRules = import ./modules/nft-rules.nix { inherit lib; };
 
-          hostNftDefault = pkgs.writeText "netbox-check-host.nft" (nftRules.mkHostTable {
-            containerInterface = "ve-net-box";
-            hostAddress = "10.233.1.1";
-            localAddress = "10.233.1.2";
-            fakeIPRange = "198.18.0.0/15";
-            extraProxiedCIDRs = [ "192.168.50.0/24" ];
-            interceptDNS = true;
-            bypassCIDRs = [
-              "0.0.0.0/8" "10.0.0.0/8" "127.0.0.0/8" "169.254.0.0/16"
-              "172.16.0.0/12" "192.168.0.0/16" "224.0.0.0/4" "240.0.0.0/4"
-            ];
-          });
-
-          # Edge case: empty bypass/extra lists and interceptDNS disabled must not emit `{}` sets.
-          hostNftEdge = pkgs.writeText "netbox-check-host-edge.nft" (nftRules.mkHostTable {
-            containerInterface = "ve-net-box";
-            hostAddress = "10.233.1.1";
-            localAddress = "10.233.1.2";
-            fakeIPRange = "198.18.0.0/15";
-            bypassCIDRs = [ ];
-            extraProxiedCIDRs = [ ];
-            interceptDNS = false;
-          });
+          hostFixture = name: settings:
+            let configFile = pkgs.writeText "host-fixture.json" (builtins.toJSON settings);
+            in pkgs.runCommand name { } ''
+              ${self.packages.${system}.netboxd}/bin/netbox-plane -render -config ${configFile} > "$out"
+            '';
+          hostNftDefault = hostFixture "netbox-check-host.nft" {
+            bypass_cidrs = [ "10.0.0.0/8" "192.168.0.0/16" ];
+            extra_proxied_cidrs = [ "192.168.50.0/24" ];
+            routing.protectedCIDRs = [ "203.0.113.0/24" ];
+          };
+          hostNftEdge = hostFixture "netbox-check-host-edge.nft" { intercept_dns = false; };
 
           innerNftTproxy = pkgs.writeText "netbox-check-inner-tproxy.nft" (nftRules.mkInnerTable {
             transparentMode = "tproxy";
@@ -250,7 +238,7 @@
             assert (coexistSystem.config.containers ? net-box);
             assert (customDirHost.containers.net-box.bindMounts."/srv/net-box-data".hostPath == "/srv/net-box-data");
             assert (customDirHost.containers.net-box.bindMounts."/srv/net-box-data".mountPoint == "/srv/net-box-data");
-            assert (lib.hasInfix "--bind=/srv/net-box-data" (builtins.readFile customDirHost.environment.etc."nixos-containers/net-box.conf".source));
+            assert (hcfg.systemd.services ? net-box-guard);
             assert (builtins.deepSeq coexistSystem.config.system.build.toplevel.drvPath true);
             assert hcfg.containers.net-box.privateNetwork == true;
             assert hcfg.containers.net-box.hostAddress == "10.233.1.1";
@@ -279,6 +267,8 @@
               nativeBuildInputs = [ self.packages.${system}.netboxd pkgs.sing-box pkgs.jq ];
             } ''
               # Artifact-level assertions on built toplevels (run inside Nix sandbox)
+              grep -q -- "--bind=/srv/net-box-data" ${customDirHost.environment.etc."nixos-containers/net-box.conf".source}
+              grep -q -- "-listen 10.233.1.2:9090" ${cpath}/etc/systemd/system/netboxd.service
               grep -q "/var/lib/net-box/sing-box/config.json" ${cpath}/etc/systemd/system/sing-box.service.d/overrides.conf
               if grep -q 'RUNTIME_DIRECTORY} run' ${cpath}/etc/systemd/system/sing-box.service.d/overrides.conf; then
                 echo "sing-box must not use /run/sing-box NixOS default config path" >&2
@@ -312,6 +302,7 @@
                 .host_address == "10.233.1.1" and
                 .local_address == "10.233.1.2" and
                 .management_port == 9090 and
+                .routing.enabled == true and .remote.enable == false and
                 .proxy_port == 7895 and
                 .transparent_mode == "tproxy" and
                 .intercept_dns == true and

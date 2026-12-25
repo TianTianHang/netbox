@@ -149,7 +149,7 @@ func Load(path string) (Settings, error) {
 		return s, fmt.Errorf("parse settings %s: %w", path, err)
 	}
 	s.Normalize()
-	return s, nil
+	return s, s.Validate()
 }
 
 func (s *Settings) Normalize() {

@@ -17,6 +17,11 @@ import (
 	"netbox/internal/config"
 )
 
+// PreviewHost renders the policy for an offline nft syntax/installation check.
+func PreviewHost(s config.Settings) string {
+	return "table inet netbox {\n" + hostRules(s, nil, []string{"10.42.0.0/16"}, 1000, true, true) + "\n}\n"
+}
+
 func hostRules(s config.Settings, local, learned []string, id int, proxy, dns bool) string {
 	var out, nat strings.Builder
 	fmt.Fprintf(&out, `chain dispatch {
@@ -45,7 +50,15 @@ func hostRules(s config.Settings, local, learned []string, id int, proxy, dns bo
 `, s.LocalAddress, s.LocalAddress, s.DNSPort)
 			out.WriteString(" meta l4proto { tcp, udp } th dport 53 return\n")
 		} else if len(s.PrivateDomains) > 0 || len(s.Routing.LocalDomains) > 0 {
-			out.WriteString(" meta l4proto { tcp, udp } th dport 53 counter drop\n")
+			if s.Routing.GuardUID > 0 && s.Routing.GuardPort > 0 {
+				fmt.Fprintf(&nat, `chain guard_dns {
+ type nat hook output priority dstnat; policy accept;
+ meta nfproto ipv4 oifname != "lo" meta skuid != %d meta l4proto { tcp, udp } th dport 53 redirect to :%d
+}
+`, s.Routing.GuardUID, s.Routing.GuardPort)
+			} else {
+				out.WriteString(" meta l4proto { tcp, udp } th dport 53 counter drop\n")
+			}
 		}
 	}
 	// Connected LANs win over overlapping VPNs. Never exempt an entire

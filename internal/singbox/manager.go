@@ -233,7 +233,7 @@ func (m *Manager) Apply(ctx context.Context, in RenderInput) (Result, error) {
 	m.status.LastAttemptAt = time.Now().UTC()
 
 	if hash == m.lastHash && m.lastOK {
-		if _, serr := os.Stat(m.configPath); serr == nil {
+		if existing, serr := os.ReadFile(m.configPath); serr == nil && bytes.Equal(existing, b) {
 			m.status.LastApplyOK = true
 			m.status.LastError = ""
 			m.status.DirectCIDRs = directCIDRs
@@ -293,6 +293,15 @@ func (m *Manager) Apply(ctx context.Context, in RenderInput) (Result, error) {
 		return Result{}, fmt.Errorf("temporary config verification failed")
 	}
 
+	// Keep a same-filesystem rollback point until delivery of SIGHUP.
+	previous := tmpPath + ".previous"
+	prior := false
+	if err := os.Link(m.configPath, previous); err == nil {
+		defer os.Remove(previous)
+		prior = true
+	} else if !os.IsNotExist(err) {
+		return Result{}, fmt.Errorf("snapshot current config: %w", err)
+	}
 	if err := os.Rename(tmpPath, m.configPath); err != nil {
 		m.status.LastApplyOK = false
 		m.status.LastError = err.Error()
@@ -331,10 +340,21 @@ func (m *Manager) Apply(ctx context.Context, in RenderInput) (Result, error) {
 	}
 
 	if err := m.reloadFn(pid); err != nil {
-		msg := fmt.Sprintf("config applied to disk (check passed) but reload signal to pid %d failed: %v", pid, err)
+		msg := fmt.Sprintf("reload signal to pid %d failed: %v", pid, err)
+		var undo error
+		if prior {
+			undo = os.Rename(previous, m.configPath)
+		} else {
+			undo = os.Remove(m.configPath)
+		}
+		if undo != nil {
+			msg += fmt.Sprintf("; rollback failed: %v", undo)
+		} else {
+			msg += "; rolled back on disk"
+		}
 		m.status.LastApplyOK = false
 		m.status.LastError = msg
-		return Result{Changed: true, Applied: true, Reloaded: false, NeedRetry: true, Hash: hash}, fmt.Errorf("%s", msg)
+		return Result{Changed: true, Applied: false, Reloaded: false, NeedRetry: true, Hash: hash}, fmt.Errorf("%s", msg)
 	}
 
 	m.lastHash = hash

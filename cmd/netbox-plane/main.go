@@ -5,8 +5,13 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
+	"netbox/internal/dnsguard"
 	"os"
+	"os/exec"
+	"os/user"
+	"strconv"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -15,6 +20,8 @@ import (
 )
 
 func main() {
+	guard := flag.Bool("dns-guard", false, "filter DNS during container outages")
+	preview := flag.Bool("render", false, "print a sample host ruleset without modifying the network")
 	path := flag.String("config", "", "host settings")
 	ready := flag.Bool("ready", false, "sing-box interception ready")
 	proxy := flag.Bool("proxy", false, "enable internet interception")
@@ -23,6 +30,20 @@ func main() {
 	s, err := config.Load(*path)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if *guard {
+		log.Fatal(dnsguard.Serve(s))
+	}
+	if s.Routing.GuardPort != 0 {
+		// Only redirect when systemd holds the port. A port conflict must
+		// never send private requests to an unrelated process.
+		if u, e := user.Lookup("net-box-guard"); e == nil && exec.Command(s.SystemctlBin, "is-active", "--quiet", "net-box-dns-guard.socket").Run() == nil {
+			s.Routing.GuardUID, _ = strconv.Atoi(u.Uid)
+		}
+	}
+	if *preview {
+		fmt.Print(plane.PreviewHost(s))
+		return
 	}
 	dir := "/var/lib/net-box-host"
 	if err = os.MkdirAll(dir, 0700); err != nil {
