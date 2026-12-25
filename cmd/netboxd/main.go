@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -28,7 +30,7 @@ import (
 const version = "0.4.1"
 
 func main() {
-	listen := flag.String("listen", "", "HTTP listen address (default 0.0.0.0:<management_port from config>)")
+	listen := flag.String("listen", "", "HTTP listen address (default 127.0.0.1:<management_port from config>)")
 	configPath := flag.String("config", "/etc/net-box/netboxd.json", "JSON settings file rendered by NixOS module (optional)")
 	dataDir := flag.String("data-dir", "/var/lib/net-box", "persistent data directory (mounted from host)")
 	proxyPort := flag.Int("proxy-port", 7895, "sing-box tproxy/mixed listener port inside the container")
@@ -50,10 +52,10 @@ func main() {
 		if cs, err := config.Load(*configPath); err == nil {
 			s = cs
 			loadedConfig = true
-		} else if errors.Is(err, os.ErrNotExist) {
+		} else if !explicit["config"] && errors.Is(err, os.ErrNotExist) {
 			log.Printf("netboxd: no settings file at %s; using defaults", *configPath)
 		} else {
-			log.Printf("netboxd: WARNING loading -config %s failed (%v); falling back to defaults", *configPath, err)
+			log.Fatalf("netboxd: invalid config: %v", err)
 		}
 	}
 	if !loadedConfig || explicit["data-dir"] {
@@ -73,7 +75,7 @@ func main() {
 
 	listenAddr := strings.TrimSpace(*listen)
 	if listenAddr == "" {
-		listenAddr = "0.0.0.0:" + strconv.Itoa(s.ManagementPort)
+		listenAddr = "127.0.0.1:" + strconv.Itoa(s.ManagementPort)
 	}
 
 	if err := bootstrapDirs(s); err != nil {
@@ -116,9 +118,13 @@ func main() {
 
 	sbMgr := singbox.NewManager(s.SingBoxBin, s.SingBoxDir, s.SingBoxConfig, s.SystemctlBin, s.ProxyPort)
 	vpnMgr := vpn.NewManager(s)
-	fwdMgr := forward.NewManager(s.HostAddress, s.DataDir, []int{s.ProxyPort, s.DNSPort, s.ManagementPort})
-	if err := fwdMgr.ApplyDeclared(s.ReverseForwards); err != nil {
-		log.Printf("forward: initial declared apply error: %v", err)
+	reserved := []int{s.ProxyPort, s.DNSPort, s.ManagementPort}
+	if s.Remote.Enable {
+		reserved = append(reserved, s.Remote.Port)
+	}
+	fwdMgr, err := forward.NewConfigured(s.HostAddress, s.DataDir, reserved, s.ReverseForwards)
+	if err != nil {
+		log.Fatal(err)
 	}
 	defer fwdMgr.Close()
 
@@ -212,9 +218,31 @@ func main() {
 		Reconcile: doReconcile,
 	})
 
+	addr, _, err := net.SplitHostPort(listenAddr)
+	peer := s.HostAddress
+	if addr == "127.0.0.1" {
+		peer = addr
+	} else if err != nil || addr != s.LocalAddress || net.ParseIP(addr).To4() == nil || addr == "0.0.0.0" {
+		log.Fatal("local management must bind to loopback or local_address")
+	}
+	handler := webSrv.Handler()
+	if s.Remote.Enable {
+		h, err := web.Remote(handler, s.Remote)
+		if err != nil {
+			log.Fatal(err)
+		}
+		remote := &http.Server{Addr: "0.0.0.0:" + strconv.Itoa(s.Remote.Port), Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+		defer remote.Close()
+		go func() {
+			if err := remote.ListenAndServeTLS(s.Remote.CertFile, s.Remote.KeyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("remote management unavailable: %v", err)
+			}
+		}()
+	}
 	srv := &http.Server{
-		Addr:              listenAddr,
-		Handler:           webSrv.Handler(),
+		Addr:        listenAddr,
+		Handler:     web.Local(handler, peer, listenAddr),
+		ReadTimeout: 15 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

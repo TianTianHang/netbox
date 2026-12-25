@@ -55,16 +55,26 @@ type VPNSettings struct {
 	Extra     map[string]VPNExtraSettings `json:"extra"`
 }
 
+type RemoteManagement struct {
+	Enable       bool     `json:"enable"`
+	Port         int      `json:"port"`
+	PasswordFile string   `json:"passwordFile"`
+	CertFile     string   `json:"certFile"`
+	KeyFile      string   `json:"keyFile"`
+	Allowed      []string `json:"allowed"`
+}
+
 type Settings struct {
-	HostAddress     string `json:"host_address"`
-	LocalAddress    string `json:"local_address"`
-	DataDir         string `json:"data_dir"`
-	ManagementPort  int    `json:"management_port"`
-	ProxyPort       int    `json:"proxy_port"`
-	DNSPort         int    `json:"dns_port"`
-	FakeIPRange     string `json:"fakeip_range"`
-	TransparentMode string `json:"transparent_mode"`
-	TunAddress      string `json:"tun_address"`
+	Remote          RemoteManagement `json:"remote"`
+	HostAddress     string           `json:"host_address"`
+	LocalAddress    string           `json:"local_address"`
+	DataDir         string           `json:"data_dir"`
+	ManagementPort  int              `json:"management_port"`
+	ProxyPort       int              `json:"proxy_port"`
+	DNSPort         int              `json:"dns_port"`
+	FakeIPRange     string           `json:"fakeip_range"`
+	TransparentMode string           `json:"transparent_mode"`
+	TunAddress      string           `json:"tun_address"`
 
 	InterceptDNS      bool     `json:"intercept_dns"`
 	BypassCIDRs       []string `json:"bypass_cidrs"`

@@ -61,7 +61,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/forwards", s.handleForwards)
 	mux.HandleFunc("/api/v1/reconcile", s.handleReconcile)
 	mux.HandleFunc("/", s.handleIndex)
-	return mux
+	return protect(mux)
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {

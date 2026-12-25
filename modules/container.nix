@@ -41,6 +41,7 @@ let
     host_address = ns.hostAddress;
     local_address = ns.localAddress;
     data_dir = ns.dataDir;
+    remote = netboxSettings.remoteManagement or { };
     management_port = ns.managementPort;
     proxy_port = ns.proxyPort;
     dns_port = ns.dnsPort;
@@ -328,6 +329,16 @@ in
   networking.nftables.enable = true;
   networking.nftables.flushRuleset = lib.mkForce false;
   networking.firewall.enable = false;
+  networking.nftables.tables.netbox_mgmt = {
+    family = "inet";
+    content = ''
+      chain input {
+        type filter hook input priority filter; policy accept;
+        ip daddr ${ns.localAddress} tcp dport ${toString ns.managementPort} iifname != "eth0" drop
+        ip daddr ${ns.localAddress} tcp dport ${toString ns.managementPort} ip saddr != ${ns.hostAddress} drop
+      }
+    '';
+  };
 
   boot.kernel.sysctl = {
     "net.ipv4.ip_forward" = 1;
@@ -419,7 +430,7 @@ in
       Group = "root";
       Environment = [ "PATH=/run/current-system/sw/bin:/run/current-system/sw/sbin" ];
       # Default KillMode=control-group ensures leftover VPN child daemons are cleaned on stop/crash.
-      ExecStart = "${netboxdPkg}/bin/netboxd -config /etc/net-box/netboxd.json -listen 0.0.0.0:${toString ns.managementPort}";
+      ExecStart = "${netboxdPkg}/bin/netboxd -config /etc/net-box/netboxd.json -listen ${ns.localAddress}:${toString ns.managementPort}";
       Restart = "always";
       RestartSec = 2;
       TimeoutStopSec = 20;

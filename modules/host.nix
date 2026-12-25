@@ -16,6 +16,7 @@ let
       localAddress
       dataDir
       managementPort
+      remoteManagement
       proxyPort
       dnsPort
       fakeIPRange
@@ -423,7 +424,7 @@ USAGE
 
       reload)
         echo "netbox: requesting reconcile from $URL/api/v1/reconcile..."
-        if "$CURL" -fsS --max-time 50 -X POST "$URL/api/v1/reconcile"; then
+        if "$CURL" -fsS --max-time 50 -H "X-Net-Box: 1" -X POST "$URL/api/v1/reconcile"; then
           echo ""
         else
           echo "netbox: ERROR: reconcile request failed (is netboxd reachable at $URL?)" >&2
@@ -480,6 +481,15 @@ in
       type = lib.types.port;
       default = 9090;
       description = "Port on localAddress where netboxd serves the HTTP API and embedded Web UI.";
+    };
+
+    remoteManagement = {
+      enable = lib.mkEnableOption "authenticated HTTPS management on a separate IPv4 port";
+      port = lib.mkOption { type = lib.types.port; default = 9443; };
+      allowed = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+      passwordFile = lib.mkOption { type = lib.types.str; default = ""; };
+      certFile = lib.mkOption { type = lib.types.str; default = ""; };
+      keyFile = lib.mkOption { type = lib.types.str; default = ""; };
     };
 
     proxyPort = lib.mkOption {
@@ -744,6 +754,10 @@ in
 
   config = lib.mkIf cfg.enable {
     assertions = [
+      {
+        assertion = with cfg.remoteManagement; !enable || (allowed != [ ] && passwordFile != "" && certFile != "" && keyFile != "" && !(builtins.elem port [ cfg.proxyPort cfg.managementPort cfg.dnsPort ]));
+        message = "Remote management requires source networks, password and TLS files, and a dedicated port.";
+      }
       {
         assertion = cfg.hostAddress != cfg.localAddress;
         message = "services.net-box.hostAddress and services.net-box.localAddress must be different addresses.";

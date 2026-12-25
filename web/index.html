@@ -368,7 +368,7 @@
     opts = opts || {};
     return fetch(path, {
       method: opts.method || "GET",
-      headers: opts.body ? { "Content-Type": "application/json" } : undefined,
+      headers: { "Content-Type": "application/json", "X-Net-Box": "1" },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       cache: "no-store",
       signal: opts.signal

@@ -157,3 +157,30 @@ func TestUDPReverseForward(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclarationWinsOnRestart(t *testing.T) {
+	d := t.TempDir()
+	port := freePort(t)
+	saved := config.ForwardSpec{Protocol: "tcp", ListenPort: port, HostPort: 22}
+	m := NewManager("127.0.0.1", d, nil)
+	if err := m.Add(saved); err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+	declared := saved
+	declared.HostPort = 23
+	m, err := NewConfigured("127.0.0.1", d, nil, []config.ForwardSpec{declared})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if got := m.List(); len(got) != 1 || got[0].Source != "nixos" || got[0].HostPort != 23 {
+		t.Fatal(got)
+	}
+	if err := m.ApplyDeclared(nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.List(); len(got) != 1 || got[0].Source != "api" || got[0].HostPort != 22 {
+		t.Fatal(got)
+	}
+}

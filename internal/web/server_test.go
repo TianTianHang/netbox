@@ -105,6 +105,7 @@ func doReq(t *testing.T, method, url string, body []byte) (int, string, []byte) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("X-Net-Box", "1")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

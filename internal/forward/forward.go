@@ -73,6 +73,12 @@ type udpSession struct {
 }
 
 func NewManager(hostAddr, dataDir string, reservedPorts []int) *Manager {
+	m, _ := NewConfigured(hostAddr, dataDir, reservedPorts, nil)
+	return m
+}
+
+// Resolve conflicts before opening even the first socket on restart.
+func NewConfigured(hostAddr, dataDir string, reservedPorts []int, declared []config.ForwardSpec) (*Manager, error) {
 	if hostAddr == "" {
 		hostAddr = "10.233.1.1"
 	}
@@ -86,8 +92,7 @@ func NewManager(hostAddr, dataDir string, reservedPorts []int) *Manager {
 		m.reserved[p] = true
 	}
 	m.loadCustom()
-	m.reconcileLocked()
-	return m
+	return m, m.ApplyDeclared(declared)
 }
 
 func keyOf(protocol string, listenPort int) string {
@@ -153,7 +158,21 @@ func sameSpec(a, b config.ForwardSpec) bool {
 func (m *Manager) ApplyDeclared(declared []config.ForwardSpec) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.declared = append([]config.ForwardSpec(nil), declared...)
+	specs := append([]config.ForwardSpec(nil), declared...)
+	seen := map[string]bool{}
+	for i := range specs {
+		s := &specs[i]
+		s.Protocol = strings.ToLower(strings.TrimSpace(s.Protocol))
+		if err := validateSpec(*s); err != nil {
+			return err
+		}
+		k := keyOf(s.Protocol, s.ListenPort)
+		if m.reserved[s.ListenPort] || seen[k] {
+			return fmt.Errorf("reserved or duplicate declarative listener %s", k)
+		}
+		seen[k] = true
+	}
+	m.declared = specs
 	m.reconcileLocked()
 	return nil
 }
@@ -276,6 +295,10 @@ func (m *Manager) desiredLocked() map[string]struct {
 		}{s, "nixos"}
 	}
 	for _, s := range m.custom {
+		if _, declared := out[keyOf(s.Protocol, s.ListenPort)]; declared {
+			log.Printf("forward: paused saved %s/%d due to NixOS declaration", s.Protocol, s.ListenPort)
+			continue
+		}
 		s.Protocol = strings.ToLower(s.Protocol)
 		out[keyOf(s.Protocol, s.ListenPort)] = struct {
 			spec   config.ForwardSpec
