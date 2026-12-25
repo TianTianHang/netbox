@@ -17,7 +17,7 @@ import (
 func Local(next http.Handler, host, listen string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil || peer != host || r.Host != listen {
+		if err != nil || peer != host || r.Host != listen && !(strings.HasSuffix(listen, ":80") && r.Host == strings.TrimSuffix(listen, ":80")) {
 			http.Error(w, "host management only", http.StatusForbidden)
 			return
 		}

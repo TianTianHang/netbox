@@ -53,3 +53,16 @@ func TestRejectInvalidPolicy(t *testing.T) {
 		t.Fatal("probes must be literal IPv4 endpoints")
 	}
 }
+
+func TestRejectExitAndReservedInterfaces(t *testing.T) {
+	s := DefaultSettings()
+	s.VPN.Tailscale.ExtraArgs = []string{"--exit-node=100.64.0.5"}
+	if s.Validate() == nil {
+		t.Fatal("allowed exit node")
+	}
+	s.VPN.Tailscale.ExtraArgs = nil
+	s.VPN.WireGuard.InterfaceName = "eth0"
+	if s.Validate() == nil {
+		t.Fatal("accepted container uplink as VPN")
+	}
+}

@@ -28,7 +28,7 @@ import (
 	"netbox/internal/web"
 )
 
-const version = "0.4.1"
+var version = "0.4.1-dev"
 
 func main() {
 	listen := flag.String("listen", "", "HTTP listen address (default 127.0.0.1:<management_port from config>)")

@@ -51,3 +51,12 @@ func TestPausePersistsButFailureDoesNotRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUnownedLinkIsNotAdopted(t *testing.T) {
+	s := config.DefaultSettings()
+	s.RunDir = t.TempDir()
+	w := newWireGuardAdapter(s)
+	if err := w.checkOwnership("lo", false); err == nil {
+		t.Fatal("unowned interface accepted")
+	}
+}

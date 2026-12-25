@@ -342,6 +342,10 @@ in
   networking.nftables.tables.netbox_mgmt = {
     family = "inet";
     content = ''
+      chain guard_output {
+        type filter hook output priority filter; policy accept;
+        ${lib.optionalString (ns.privateDNSServers != [ ]) "oifname \"eth0\" ip daddr { ${lib.concatStringsSep ", " ns.privateDNSServers} } meta l4proto { tcp, udp } th dport 53 drop"}
+      }
       chain input {
         type filter hook input priority filter; policy accept;
         ip daddr ${ns.localAddress} tcp dport ${toString ns.managementPort} iifname != "eth0" drop

@@ -158,7 +158,7 @@ let
     ${mkdir} -p /run/net-box
 
     if [ -e "${disableFlag}" ]; then
-      echo "netbox: transparent redirect disabled via ${disableFlag}; staying fail-open (direct)" >&2
+      echo "netbox: transparent redirect disabled via ${disableFlag}; keeping destination guards" >&2
       exit 1
     fi
 
@@ -176,7 +176,7 @@ let
         break
       fi
       if [ "$(${date} +%s)" -ge "$deadline" ]; then
-        echo "netbox: data plane not ready within ${toString cfg.redirectTimeoutSec}s; staying fail-open (direct)" >&2
+        echo "netbox: data plane not ready within ${toString cfg.redirectTimeoutSec}s; keeping destination guards" >&2
         exit 1
       fi
       ${sleep} 0.5
@@ -224,6 +224,7 @@ let
     NFT="${nft}"
     IP="${ip}"
     CURL="${curl}"
+    export NO_PROXY="${cfg.localAddress}" no_proxy="${cfg.localAddress}"
     CONTAINER_UNIT="container@net-box.service"
     REDIRECT_UNIT="net-box-redirect.service"
     WATCHDOG_TIMER="net-box-watchdog.timer"
@@ -234,7 +235,7 @@ let
 Usage: net-box <command>
 
 Commands:
-  on [--no-container-start]  Remove fail-open flag, start container (unless flag given) and load host redirect
+  on [--no-container-start]  Remove pause flag, start container (unless flag given) and load host redirect
   off                        Pause internet interception; keep VPN routing and protected destinations
   vpn NAME on|off            Resume or pause one declared VPN
   stop                       Stop the container and keep destination guards (alias off --stop-container)
@@ -273,7 +274,7 @@ USAGE
           echo "netbox: starting $CONTAINER_UNIT..."
           if ! "$SYSTEMCTL" start "$CONTAINER_UNIT"; then
             ${redirectStop}
-            echo "netbox: ERROR: container failed to start; host stays in FAIL-OPEN (direct) mode." >&2
+            echo "netbox: ERROR: container failed to start; ordinary IPv4 stays direct; destination guards remain." >&2
             echo "netbox: inspect 'systemctl status $CONTAINER_UNIT' and 'journalctl -u $CONTAINER_UNIT'." >&2
             exit 1
           fi
@@ -283,7 +284,7 @@ USAGE
         "$SYSTEMCTL" stop "$REDIRECT_UNIT" >/dev/null 2>&1 || true
         if ! "$SYSTEMCTL" start "$REDIRECT_UNIT"; then
           ${redirectStop}
-          echo "netbox: ERROR: data plane did not become ready; host stays in FAIL-OPEN (direct) mode." >&2
+          echo "netbox: ERROR: data plane did not become ready; ordinary IPv4 stays direct; destination guards remain." >&2
           echo "netbox: check 'systemctl status $REDIRECT_UNIT' and container logs (journalctl -M net-box -u sing-box)." >&2
           exit 1
         fi
@@ -314,11 +315,11 @@ USAGE
         r_state=$(state_of "$REDIRECT_UNIT")
         w_state=$(state_of "$WATCHDOG_TIMER")
         if [ -e "${disableFlag}" ]; then
-          mode_label="OFF (manual fail-open flag set)"
+          mode_label="OFF (internet proxy paused, guards retained)"
         elif [ "$r_state" = "active" ]; then
-          mode_label="ON (rules expected active)"
+          mode_label="ON (requested; check actual plane below)"
         else
-          mode_label="FAIL-OPEN (direct routing)"
+          mode_label="DEGRADED (check destination guards)"
         fi
 
         echo "mode:       $mode_label"
@@ -504,7 +505,7 @@ in
     watchdogIntervalSec = lib.mkOption {
       type = lib.types.ints.between 1 60;
       default = 3;
-      description = "Interval in seconds between fail-open watchdog checks on host redirect and container data plane health.";
+      description = "Interval in seconds between policy watchdog checks on host redirect and container data plane health.";
     };
 
     autoStart = lib.mkOption {
@@ -875,7 +876,7 @@ in
     # - ExecStart gates rule installation on actual inner sing-box + netbox-in readiness
     systemd.services.net-box-redirect = {
       description = "netbox host transparent redirect rules (bound to netbox container)";
-      after = [ "container@net-box.service" "network.target" ];
+      after = [ "container@net-box.service" "network.target" "net-box-guard.service" ];
       requires = [ "container@net-box.service" ];
       bindsTo = [ "container@net-box.service" ];
       partOf = [ "container@net-box.service" ];
@@ -897,7 +898,7 @@ in
     };
 
     systemd.services.net-box-watchdog = {
-      description = "netbox host redirect fail-open watchdog";
+      description = "netbox host redirect policy watchdog";
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${watchdogRun}";
@@ -906,7 +907,7 @@ in
     };
 
     systemd.timers.net-box-watchdog = {
-      description = "netbox fail-open watchdog timer";
+      description = "netbox policy watchdog timer";
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnBootSec = "5s";

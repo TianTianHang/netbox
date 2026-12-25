@@ -19,14 +19,14 @@ let
 in
 pkgs.buildGoModule {
   pname = "netboxd";
-  version = "0.4.1";
+  version = "0.4.1-dev";
   src = goSrc;
   subPackages = [ "cmd/netboxd" "cmd/netbox-plane" ];
   vendorHash = "sha256-6n8b7pFj7Ihcgrrgj6Fl3mtiCuA9G6P1s6IlwApVPz8=";
   ldflags = [
     "-s"
     "-w"
-    "-X main.version=0.4.1"
+    "-X main.version=0.4.1-dev"
   ];
   meta = {
     description = "Management daemon and embedded web UI for netbox";

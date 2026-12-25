@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/netip"
+	"strings"
 )
 
 // Ordered VPN names are matched per destination prefix. Static declarations
@@ -22,6 +23,16 @@ type Routing struct {
 // Validate all values interpolated into nft input, including settings loaded
 // outside NixOS. A malformed network must not silently disable a guard.
 func (s Settings) Validate() error {
+	for _, name := range []string{s.VPN.WireGuard.InterfaceName, s.VPN.EasyTier.DevName} {
+		if name == "lo" || name == "nb-tun" || strings.HasPrefix(name, "eth") || len(name) > 15 || strings.ContainsAny(name, "/ \t\n") {
+			return fmt.Errorf("invalid VPN interface %q", name)
+		}
+	}
+	for _, arg := range s.VPN.Tailscale.ExtraArgs {
+		if strings.HasPrefix(strings.TrimLeft(arg, "-"), "exit-node") {
+			return fmt.Errorf("Exit Node is outside net-box routing scope")
+		}
+	}
 	addresses := []string{s.HostAddress, s.LocalAddress}
 	addresses = append(addresses, s.PrivateDNSServers...)
 	addresses = append(addresses, s.UpstreamDNS...)

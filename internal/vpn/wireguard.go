@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +18,6 @@ import (
 type WireGuardAdapter struct {
 	s      config.Settings
 	worker sync.WaitGroup
-	owned  bool
 
 	mu            sync.Mutex
 	wgProc        *managedProc
@@ -63,6 +63,25 @@ func (w *WireGuardAdapter) linkExists(ctx context.Context, ifName string) bool {
 	return w.ipCmd(ctx, "link", "show", "dev", ifName) == nil
 }
 
+// The runtime index survives a netboxd restart, but not a new container.
+// Refuse a same-name interface created by another daemon.
+func (w *WireGuardAdapter) checkOwnership(name string, created bool) error {
+	iface, err := net.InterfaceByName(name)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(w.s.RunDir, "wg-owner")
+	want := name + "/" + strconv.Itoa(iface.Index)
+	if created {
+		return os.WriteFile(path, []byte(want), 0600)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != want {
+		return fmt.Errorf("WireGuard interface %s is not owned by net-box", name)
+	}
+	return nil
+}
+
 func (w *WireGuardAdapter) Start(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	w.mu.Lock()
@@ -77,6 +96,9 @@ func (w *WireGuardAdapter) Start(ctx context.Context) error {
 		// Initial immediate attempt, then retry every 5s until configured, then light health checks.
 		for {
 			if err := w.reconcileOnce(runCtx); err != nil && runCtx.Err() == nil {
+				w.mu.Lock()
+				w.st.State = "degraded"
+				w.mu.Unlock()
 				log.Printf("vpn/wireguard: reconcile: %v", err)
 			}
 			select {
@@ -106,11 +128,11 @@ func (w *WireGuardAdapter) Stop(ctx context.Context) error {
 	if proc != nil {
 		_ = proc.Stop(ctx)
 	}
-	if !w.s.VPN.WireGuard.UseUserspace && w.owned && w.linkExists(ctx, w.s.VPN.WireGuard.InterfaceName) {
+	if !w.s.VPN.WireGuard.UseUserspace && w.checkOwnership(w.s.VPN.WireGuard.InterfaceName, false) == nil {
 		if err := w.ipCmd(ctx, "link", "del", "dev", w.s.VPN.WireGuard.InterfaceName); err != nil {
 			return err
 		}
-		w.owned = false
+		_ = os.Remove(filepath.Join(w.s.RunDir, "wg-owner"))
 	}
 	w.mu.Lock()
 	w.st.State = "stopped"
@@ -129,7 +151,7 @@ func (w *WireGuardAdapter) ensureUserspaceProc(ctx context.Context, ifName strin
 	w.mu.Unlock()
 
 	if w.linkExists(ctx, ifName) {
-		return nil
+		return fmt.Errorf("refusing to take over existing userspace interface %s", ifName)
 	}
 	logPath := filepath.Join(w.s.RunDir, "wireguard-go.log")
 	_ = os.MkdirAll(w.s.RunDir, 0o755)
@@ -193,8 +215,12 @@ func (w *WireGuardAdapter) reconcileOnce(ctx context.Context) error {
 				w.mu.Unlock()
 				return fmt.Errorf("%s", msg)
 			}
-			w.owned = true
+			if err := w.checkOwnership(ifName, true); err != nil {
+				return err
+			}
 			w.lastHash = ""
+		} else if err := w.checkOwnership(ifName, false); err != nil {
+			return err
 		}
 	} else {
 		if err := w.ensureUserspaceProc(ctx, ifName); err != nil {
@@ -271,7 +297,7 @@ func (w *WireGuardAdapter) reconcileOnce(ctx context.Context) error {
 					log.Printf("vpn/wireguard: skipping default AllowedIPs %s in kernel routes (protects container default route; sing-box routing handles selection)", c)
 					continue
 				}
-				wantRoutes[c] = struct{}{}
+				wantRoutes[n.String()] = struct{}{}
 			}
 		}
 		if w.s.Routing.Enabled {
