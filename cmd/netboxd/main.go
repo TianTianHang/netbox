@@ -22,6 +22,7 @@ import (
 	"netbox/internal/debounce"
 	"netbox/internal/forward"
 	"netbox/internal/netwatch"
+	"netbox/internal/plane"
 	"netbox/internal/singbox"
 	"netbox/internal/vpn"
 	"netbox/internal/web"
@@ -143,6 +144,7 @@ func main() {
 		}
 	}
 	prefixes = append(prefixes, s.WatchPrefixes...)
+	prefixes = append(prefixes, s.VPN.WireGuard.InterfaceName, s.VPN.EasyTier.DevName)
 
 	watcher := netwatch.NewWatcher(prefixes, time.Duration(s.PollIntervalSec)*time.Second, func(_ netwatch.Snapshot) {
 		scheduleTrigger("netwatch-change", 0)
@@ -160,7 +162,7 @@ func main() {
 		}
 		snap := watcher.Snapshot()
 		cidrs := append([]string(nil), snap.CIDRs...)
-		groups := []singbox.PrivateGroup{{
+		groups := []singbox.PrivateGroup{{Domains: s.Routing.LocalDomains, Servers: s.Routing.LocalDNS}, {
 			Domains: s.PrivateDomains,
 			Servers: s.PrivateDNSServers,
 		}}
@@ -173,6 +175,11 @@ func main() {
 				}
 				groups = append(groups, singbox.PrivateGroup{Domains: contrib.PrivateDomains, Servers: srvs})
 			}
+		}
+		// The L3 plane routes both forwarded connections and sing-box sockets.
+		// No live path, probe or route belongs in the sing-box config hash.
+		if s.Routing.Enabled {
+			cidrs = nil
 		}
 		res, err := sbMgr.Apply(c, singbox.RenderInput{
 			Settings:      s,
@@ -211,7 +218,14 @@ func main() {
 		log.Printf("vpn: some adapters reported start errors (will keep retrying where applicable): %v", err)
 	}
 
+	var report func() plane.Report
+	if s.Routing.Enabled {
+		ctrl := plane.New(s, watcher, vpnMgr)
+		report = ctrl.Report
+		go ctrl.Run(ctx)
+	}
 	webSrv := web.NewServer(web.Dependencies{
+		Plane:     report,
 		Version:   version,
 		Settings:  s,
 		SingBox:   sbMgr,

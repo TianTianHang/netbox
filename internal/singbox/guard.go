@@ -16,7 +16,7 @@ import (
 // deletes policy routing table routes bound to the old ifindex (table 805 default dev nb-tun),
 // while net-box-net.service is a oneshot BindsTo sing-box.service and therefore does not rerun
 // on SIGHUP. InnerGuard detects that loss and idempotently repairs the route directly
-// (`ip route replace default dev nb-tun table 805`) WITHOUT restarting net-box-net.service
+// (`ip route add default dev nb-tun table 805`) WITHOUT restarting net-box-net.service
 // (restarting net-box-net would tear down netbox-in and cause a host-wide fail-open blip).
 // Only if the netbox-in nftables table itself is missing does InnerGuard fall back to
 // restarting net-box-net.service (rate-limited). Meanwhile a companion ip-rule blackhole
@@ -83,11 +83,11 @@ func (g *InnerGuard) routePresent(out string, err error) bool {
 	return strings.Contains(out, "nb-tun")
 }
 
-func (g *InnerGuard) routeReplaceArgv(tableNum string) []string {
+func (g *InnerGuard) routeAddArgv(tableNum string) []string {
 	if g.transparentMode != "tun" {
-		return []string{g.ipBin, "route", "replace", "local", "0.0.0.0/0", "dev", "lo", "table", tableNum}
+		return []string{g.ipBin, "route", "add", "local", "0.0.0.0/0", "dev", "lo", "table", tableNum, "proto", "197"}
 	}
-	return []string{g.ipBin, "route", "replace", "default", "dev", "nb-tun", "table", tableNum}
+	return []string{g.ipBin, "route", "add", "default", "dev", "nb-tun", "table", tableNum, "proto", "197"}
 }
 
 // Kick schedules a short high-frequency check window (e.g. right after SIGHUP) because
@@ -123,11 +123,11 @@ func (g *InnerGuard) CheckOnce(ctx context.Context) (repaired bool, err error) {
 
 		// TUN may not be recreated yet; retry on the next tick. Non-disruptive and not
 		// rate-limited by the 4s full-restart backoff.
-		if _, rerr := run(ctx, g.routeReplaceArgv(tableNum)...); rerr != nil {
+		if _, rerr := run(ctx, g.routeAddArgv(tableNum)...); rerr != nil {
 			return false, nil
 		}
 		if rules, err := run(ctx, g.ipBin, "rule", "show"); err == nil && !strings.Contains(rules, tableNum+":") {
-			_, _ = run(ctx, g.ipBin, "rule", "add", "priority", tableNum, "fwmark", tableNum, "table", tableNum)
+			_, _ = run(ctx, g.ipBin, "rule", "add", "priority", tableNum, "fwmark", tableNum, "table", tableNum, "protocol", "197")
 		}
 		log.Printf("singbox inner-guard: restored inner policy route in table %s directly (no net-box-net restart)", tableNum)
 		return true, nil

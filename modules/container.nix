@@ -41,6 +41,7 @@ let
     host_address = ns.hostAddress;
     local_address = ns.localAddress;
     data_dir = ns.dataDir;
+    routing = (netboxSettings.routing or { }) // { enabled = true; };
     remote = netboxSettings.remoteManagement or { };
     management_port = ns.managementPort;
     proxy_port = ns.proxyPort;
@@ -229,12 +230,12 @@ let
   # sing-box's nb-tun device itself is owned by sing-box and intentionally NOT deleted here.
   netboxNetStop = pkgs.writeShellScript "net-box-net-stop" ''
     set -u
-    ${nft} delete table inet netbox-in 2>/dev/null || true
-    while ${ip} rule del priority 804 2>/dev/null; do :; done
-    while ${ip} rule del priority 805 2>/dev/null; do :; done
-    while ${ip} rule del priority 806 2>/dev/null; do :; done
-    ${ip} route flush table 804 2>/dev/null || true
-    ${ip} route flush table 805 2>/dev/null || true
+    [ -f /run/net-box/proxy-owned ] || exit 0
+    ${nft} list table inet netbox-in 2>/dev/null | ${grep} -q 'comment "net-box:proxy"' && ${nft} delete table inet netbox-in
+    ${ip} -4 rule del priority ${toString innerTableNum} fwmark ${toString innerMark} table ${toString innerTableNum} protocol 197 2>/dev/null || true
+    ${ip} -4 rule del priority ${toString innerBlackholePrio} fwmark ${toString innerMark} blackhole protocol 197 2>/dev/null || true
+    ${ip} -4 route del ${if isTproxy then "local 0.0.0.0/0 dev lo" else "default dev nb-tun"} table ${toString innerTableNum} proto 197 2>/dev/null || true
+    ${pkgs.coreutils}/bin/rm -f /run/net-box/proxy-owned
     exit 0
   '';
 
@@ -245,6 +246,14 @@ let
     set -eu
     ${netboxNetStop}
 
+    if ${nft} list table inet netbox-in >/dev/null 2>&1 || \
+       ${ip} -4 rule show | ${grep} -Eq '^(${toString innerTableNum}|${toString innerBlackholePrio}):|lookup ${toString innerTableNum}( |$)' || \
+       [ -n "$(${ip} -4 route show table ${toString innerTableNum} 2>/dev/null || true)" ]; then
+      echo "proxy policy resource conflict" >&2
+      exit 1
+    fi
+    ${pkgs.coreutils}/bin/mkdir -p /run/net-box
+    ${pkgs.coreutils}/bin/touch /run/net-box/proxy-owned
     trap '${netboxNetStop}' EXIT
 
     deadline=$(( $(${date} +%s) + 30 ))
@@ -296,18 +305,18 @@ let
 
     if [ "${if isTproxy then "1" else "0"}" = "1" ]; then
       # TPROXY requires local delivery via lo for original destination addresses.
-      ${ip} route replace local 0.0.0.0/0 dev lo table ${toString innerTableNum}
+      ${ip} route add local 0.0.0.0/0 dev lo table ${toString innerTableNum} proto 197
     else
       # TUN receives packets routed into nb-tun via table 805.
-      ${ip} route replace default dev nb-tun table ${toString innerTableNum}
+      ${ip} route add default dev nb-tun table ${toString innerTableNum} proto 197
     fi
 
-    ${ip} rule add priority ${toString innerTableNum} fwmark ${toString innerMark} table ${toString innerTableNum} 2>/dev/null || true
+    ${ip} rule add priority ${toString innerTableNum} fwmark ${toString innerMark} table ${toString innerTableNum} protocol 197
     ${ip} rule show | ${grep} -q '^${toString innerTableNum}:' || { echo "net-box-net: failed to install ip rule ${toString innerTableNum}" >&2; exit 1; }
 
     # Blackhole rule right below the lookup rule: only triggers when table ${toString innerTableNum}
     # has no matching route (e.g. nb-tun briefly recreated on SIGHUP). Never matches healthy traffic.
-    ${ip} rule add priority ${toString innerBlackholePrio} fwmark ${toString innerMark} blackhole 2>/dev/null || true
+    ${ip} rule add priority ${toString innerBlackholePrio} fwmark ${toString innerMark} blackhole protocol 197
     ${ip} rule show | ${grep} -q '^${toString innerBlackholePrio}:.*blackhole' || { echo "net-box-net: failed to install anti-leak blackhole rule ${toString innerBlackholePrio}" >&2; exit 1; }
 
     ${nft} -f ${innerNftFile}

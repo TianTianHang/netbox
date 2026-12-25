@@ -274,6 +274,9 @@ func (w *WireGuardAdapter) reconcileOnce(ctx context.Context) error {
 				wantRoutes[c] = struct{}{}
 			}
 		}
+		if w.s.Routing.Enabled {
+			oldRoutes = nil
+		}
 		for _, old := range oldRoutes {
 			if _, keep := wantRoutes[old]; !keep {
 				_ = w.ipCmd(ctx, "route", "del", old, "dev", ifName)
@@ -281,6 +284,10 @@ func (w *WireGuardAdapter) reconcileOnce(ctx context.Context) error {
 		}
 		var applied []string
 		for c := range wantRoutes {
+			if w.s.Routing.Enabled {
+				applied = append(applied, c)
+				continue
+			}
 			args := []string{"route", "replace", c, "dev", ifName}
 			if strings.Contains(c, ":") {
 				args = append([]string{"-6"}, args...)

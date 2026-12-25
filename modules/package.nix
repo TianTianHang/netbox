@@ -21,7 +21,7 @@ pkgs.buildGoModule {
   pname = "netboxd";
   version = "0.4.1";
   src = goSrc;
-  subPackages = [ "cmd/netboxd" ];
+  subPackages = [ "cmd/netboxd" "cmd/netbox-plane" ];
   vendorHash = "sha256-6n8b7pFj7Ihcgrrgj6Fl3mtiCuA9G6P1s6IlwApVPz8=";
   ldflags = [
     "-s"

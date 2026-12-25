@@ -1,0 +1,74 @@
+package plane
+
+import (
+	"netbox/internal/config"
+	"netbox/internal/netwatch"
+	"netbox/internal/vpn"
+	"strings"
+	"testing"
+)
+
+func TestFailoverAndRecovery(t *testing.T) {
+	s := config.DefaultSettings()
+	const c = "10.80.0.0/16"
+	s.Routing.Priorities = map[string][]string{c: {"wireguard", "easytier"}}
+	s.Routing.Exclude = []string{"10.90.0.0/16"}
+	hist := History{}
+	states := []vpn.Status{{Name: "wireguard", Desired: true, State: "running", Interfaces: []string{"wg0"}}, {Name: "easytier", Desired: true, State: "running", Interfaces: []string{"et0"}}}
+	snap := netwatch.Snapshot{Interfaces: []netwatch.InterfaceInfo{
+		{Name: "wg0", Up: true, CIDRs: []string{c, "0.0.0.0/0", "0.0.0.0/1", "128.0.0.0/1", "10.90.0.0/16", "::/0", "198.18.0.0/15"}},
+		{Name: "et0", Up: true, CIDRs: []string{c}},
+	}}
+	check := func(active string, n int) {
+		t.Helper()
+		got := plan(s, hist, states, snap, nil)
+		if len(got) != 1 || got[0].CIDR != c || len(got[0].Paths) != n || n > 0 && got[0].Paths[0].Name != active {
+			t.Fatal(got)
+		}
+	}
+	check("wireguard", 2)
+	snap.Interfaces[0].Up = false
+	check("easytier", 1)
+	snap.Interfaces[0].Up = true
+	check("wireguard", 2)
+	routes := plan(s, hist, states, snap, nil)
+	routes[0].Paths[0].Mark = 1001
+	routes[0].Paths[1].Mark = 1002
+	rules := innerRules(s, routes)
+	pin := strings.Index(rules, "ct mark 1002 meta mark set 1002")
+	choose := strings.Index(rules, "meta mark set 1001 ct mark set 1001")
+	if pin < 0 || choose <= pin {
+		t.Fatal(rules)
+	}
+	routes[0].Paths[0].Healthy = false
+	if rules := innerRules(s, routes); !strings.Contains(rules, "ct mark set 1002") || strings.Contains(rules, "ct mark 1001 ") {
+		t.Fatal(rules)
+	}
+	snap.Interfaces = nil
+	s.Routing.Priorities = nil
+	check("", 0)
+	if rules := innerRules(s, plan(s, hist, states, snap, nil)); !strings.Contains(rules, c+" counter drop") {
+		t.Fatal(rules)
+	}
+	states[0].Desired = false
+	check("", 0)
+	states[1].Desired = false
+	if got := plan(s, hist, states, snap, nil); len(got) > 0 {
+		t.Fatal(got)
+	}
+}
+func TestSelectiveHostProtection(t *testing.T) {
+	s := config.DefaultSettings()
+	s.Routing.Protected = []string{"203.0.113.0/24"}
+	local := []string{"10.22.0.0/24"}
+	learned := []string{"10.22.0.0/16"}
+	down := hostRules(s, local, learned, 0, false, false)
+	i, j := strings.Index(down, "10.22.0.0/24 return"), strings.Index(down, "10.22.0.0/16 counter drop")
+	if i < 0 || j <= i || !strings.Contains(down, "203.0.113.0/24 counter drop") || strings.Contains(down, "meta mark set 1000") {
+		t.Fatal(down)
+	}
+	off := hostRules(s, local, learned, 1000, false, true)
+	if !strings.Contains(off, "10.22.0.0/16 counter meta mark set 1000") || !strings.Contains(off, "dnat ip to") || !strings.Contains(off, "203.0.113.0/24 counter drop") {
+		t.Fatal(off)
+	}
+}

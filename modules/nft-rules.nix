@@ -100,9 +100,12 @@ in
     in
     ''
       table inet netbox-in {
+        comment "net-box:proxy"
         chain prerouting {
           type filter hook prerouting priority mangle; policy accept;
           iifname != "${innerInterface}" return
+          meta nfproto != ipv4 return
+          meta mark 1000-4999 return
           ip daddr ${ipv4Set (innerExcludeAddrs hostAddress localAddress)} return
           ${actionLine}
         }

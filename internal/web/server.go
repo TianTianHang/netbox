@@ -13,6 +13,7 @@ import (
 	"netbox/internal/config"
 	"netbox/internal/forward"
 	"netbox/internal/netwatch"
+	"netbox/internal/plane"
 	"netbox/internal/singbox"
 	"netbox/internal/vpn"
 	webassets "netbox/web"
@@ -27,6 +28,7 @@ type VPNProvider interface {
 }
 
 type Dependencies struct {
+	Plane     func() plane.Report
 	Version   string
 	Settings  config.Settings
 	SingBox   *singbox.Manager
@@ -55,6 +57,13 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("/api/v1/status", s.handleStatus)
+	mux.HandleFunc("/api/v1/plane", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || s.deps.Plane == nil {
+			http.Error(w, "unavailable", 503)
+			return
+		}
+		writeJSON(w, 200, s.deps.Plane())
+	})
 	mux.HandleFunc("/api/v1/summary", s.handleSummary)
 	mux.HandleFunc("/api/v1/networks", s.handleNetworks)
 	mux.HandleFunc("/api/v1/vpn", s.handleVPN)
@@ -74,6 +83,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 }
 
 type statusPayload struct {
+	Plane           plane.Report      `json:"plane"`
 	OK              bool              `json:"ok"`
 	Version         string            `json:"version"`
 	UptimeSec       int64             `json:"uptime_sec"`
@@ -96,7 +106,11 @@ func (s *Server) collectStatus(ctx context.Context) statusPayload {
 	if s.deps.Forwards != nil {
 		fstats = s.deps.Forwards.List()
 	}
-	return statusPayload{
+	var report plane.Report
+	if s.deps.Plane != nil {
+		report = s.deps.Plane()
+	}
+	return statusPayload{Plane: report,
 		OK:              true,
 		Version:         s.deps.Version,
 		UptimeSec:       int64(time.Since(s.startedAt).Seconds()),
@@ -142,6 +156,19 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "private domains: %s\n", doms)
 	for _, v := range st.VPN {
 		fmt.Fprintf(&b, "vpn.%-10s %-10s %s\n", v.Name+":", v.State, v.Detail)
+	}
+	if st.Plane.Error != "" {
+		fmt.Fprintf(&b, "L3: %s\n", st.Plane.Error)
+	}
+	for _, route := range st.Plane.Routes {
+		active := "blocked"
+		for _, p := range route.Paths {
+			if p.Healthy {
+				active = p.Name
+				break
+			}
+		}
+		fmt.Fprintf(&b, "L3: %s -> %s\n", route.CIDR, active)
 	}
 	if len(st.ReverseForwards) == 0 {
 		b.WriteString("forwards:   (none)\n")

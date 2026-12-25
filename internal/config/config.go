@@ -66,6 +66,7 @@ type RemoteManagement struct {
 }
 
 type Settings struct {
+	Routing         Routing          `json:"routing"`
 	Remote          RemoteManagement `json:"remote"`
 	HostAddress     string           `json:"host_address"`
 	LocalAddress    string           `json:"local_address"`

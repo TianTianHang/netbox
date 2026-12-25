@@ -1,0 +1,183 @@
+package plane
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"netbox/internal/config"
+)
+
+func hostRules(s config.Settings, local, learned []string, id int, proxy, dns bool) string {
+	var out, nat strings.Builder
+	fmt.Fprintf(&out, `chain dispatch {
+ type route hook output priority mangle; policy accept;
+ meta nfproto != ipv4 return
+ oifname { "lo", "ve-net-box" } return
+ ip daddr { %s, %s, 255.255.255.255 } return
+`, s.HostAddress, s.LocalAddress)
+	send := "counter drop"
+	if id != 0 {
+		send = fmt.Sprintf("counter meta mark set %d accept", id)
+	}
+	match := func(cidrs []string, action string) {
+		for _, c := range cidrs {
+			fmt.Fprintf(&out, " ip daddr %s %s\n", c, action)
+		}
+	}
+	if s.InterceptDNS {
+		if proxy {
+			fmt.Fprintf(&out, " meta l4proto { tcp, udp } th dport 53 %s\n", send)
+		} else if dns {
+			fmt.Fprintf(&nat, `chain real_dns {
+ type nat hook output priority dstnat; policy accept;
+ meta nfproto ipv4 oifname != "lo" ip daddr != %s meta l4proto { tcp, udp } th dport 53 dnat ip to %s:%d
+}
+`, s.LocalAddress, s.LocalAddress, s.DNSPort)
+			out.WriteString(" meta l4proto { tcp, udp } th dport 53 return\n")
+		} else if len(s.PrivateDomains) > 0 || len(s.Routing.LocalDomains) > 0 {
+			out.WriteString(" meta l4proto { tcp, udp } th dport 53 counter drop\n")
+		}
+	}
+	// Connected LANs win over overlapping VPNs. Never exempt an entire
+	// VPN prefix merely because it contains a smaller local LAN.
+	for _, l := range local {
+		p := netip.MustParsePrefix(l)
+		if contains(learned, p) || contains(s.Routing.Protected, p) {
+			log.Printf("local network %s overlaps VPN/protected space; keeping local route", l)
+			match([]string{l}, "return")
+		}
+	}
+	match(learned, send)
+	if proxy {
+		match(s.Routing.Protected, send)
+		match(s.ExtraProxiedCIDRs, send)
+		match(s.BypassCIDRs, "return")
+		match([]string{s.FakeIPRange}, send)
+		fmt.Fprintf(&out, " meta l4proto { tcp, udp } %s\n", send)
+	} else {
+		match(s.Routing.Protected, "counter drop")
+		match([]string{s.FakeIPRange}, "counter drop")
+	}
+	out.WriteString("}\n")
+	if id != 0 {
+		fmt.Fprintf(&out, `chain verify {
+ type filter hook postrouting priority filter; policy accept;
+ meta nfproto ipv4 meta mark %d oifname != "ve-net-box" drop
+}
+`, id)
+	}
+	out.WriteString(`chain clear {
+ type filter hook prerouting priority mangle; policy accept;
+ meta nfproto ipv4 iifname "ve-net-box" meta mark set 0
+}
+chain egress {
+ type nat hook postrouting priority srcnat; policy accept;
+ meta nfproto ipv4 iifname "ve-net-box" oifname != "ve-net-box" oifname != "lo" masquerade
+}
+`)
+	return out.String() + nat.String()
+}
+
+func fetch(ctx context.Context, s config.Settings) ([]string, error) {
+	url := fmt.Sprintf("http://%s:%d/api/v1/plane", s.LocalAddress, s.ManagementPort)
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, err
+	}
+	client := http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("plane status %d", resp.StatusCode)
+	}
+	var report Report
+	if err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&report); err != nil {
+		return nil, err
+	}
+	if report.Error != "" {
+		return nil, fmt.Errorf("container L3: %s", report.Error)
+	}
+	var learned []string
+	for _, r := range report.Routes {
+		if !eligible(s, r.CIDR) {
+			return nil, fmt.Errorf("invalid learned prefix %q", r.CIDR)
+		}
+		learned = append(learned, r.CIDR)
+	}
+	return learned, nil
+}
+
+func Host(ctx context.Context, s config.Settings, dir string, proxy, ready, clear bool) error {
+	k, err := openKernel(dir, s.NftBin, "netbox")
+	if err != nil {
+		return err
+	}
+	if clear {
+		return k.commit(ctx, "", nil)
+	}
+	var learned, local []string
+	cache := filepath.Join(dir, "protected.json")
+	if err = load(cache, &learned); err != nil {
+		return err
+	}
+	for _, v := range learned {
+		if p, e := netip.ParsePrefix(v); e != nil || !p.Addr().Is4() || p.Bits() < 8 {
+			return fmt.Errorf("invalid cached prefix %q", v)
+		}
+	}
+	link, err := net.InterfaceByName("ve-net-box")
+	if link == nil {
+		err = nil
+	}
+	live := link != nil && err == nil && link.Flags&net.FlagUp != 0
+	if live {
+		next, e := fetch(ctx, s)
+		if e != nil {
+			log.Printf("retaining protected prefixes: %v", e)
+			live = false
+		} else {
+			if err = save(cache, next); err != nil {
+				return err
+			}
+			learned = next
+		}
+	}
+	for _, r := range k.routes {
+		if r.Table == 254 && r.Scope == 253 && r.Dst != nil && r.Dst.String() != "0.0.0.0/0" && (link == nil || link.Index != r.LinkIndex) {
+			local = append(local, r.Dst.String())
+		}
+	}
+	sort.Strings(local)
+	id := 0
+	used := map[string]bool{}
+	if live {
+		id, err = k.ensure("host", Path{"ve-net-box", s.LocalAddress})
+		if err != nil {
+			log.Printf("host path unavailable: %v", err)
+			live = false
+		} else {
+			used["host"] = true
+		}
+	}
+	rules := hostRules(s, local, learned, id, proxy && ready && live, ready && live)
+	if e := k.commit(ctx, rules, used); e != nil {
+		return e
+	}
+	if proxy && (!ready || !live) {
+		return fmt.Errorf("proxy unavailable, fallback rules installed")
+	}
+	return err
+}

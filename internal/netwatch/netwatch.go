@@ -63,7 +63,7 @@ func DefaultPrefixes() []string {
 // Prefix "et" never matches "eth*" (container uplink eth0).
 func MatchPrefix(ifName string, prefixes []string) string {
 	for _, p := range prefixes {
-		if p == "" {
+		if p == "" || ifName == "lo" || ifName == "nb-tun" || ifName == "eth0" {
 			continue
 		}
 		if !strings.HasPrefix(ifName, p) {
@@ -83,7 +83,7 @@ func normalizeCIDR(c string) (string, bool) {
 		return "", false
 	}
 	ones, bits := ipnet.Mask.Size()
-	if bits != 32 || ones == 0 {
+	if bits != 32 || ones < 8 {
 		return "", false // reject default route / non-IPv4
 	}
 	ipnet.IP = ipnet.IP.Mask(ipnet.Mask)
@@ -111,7 +111,7 @@ func BuildSnapshot(prefixes []string, links []rawLink, routes []rawRoute, now ti
 			}
 			ones, bits := ipnet.Mask.Size()
 			// Skip /32 self addresses: peer routes on the link carry peer CIDRs.
-			if bits == 32 && ones > 0 && ones < 32 {
+			if bits == 32 && ones >= 8 && ones < 32 {
 				ipnet.IP = ipnet.IP.Mask(ipnet.Mask)
 				cidrs[ipnet.String()] = struct{}{}
 			}

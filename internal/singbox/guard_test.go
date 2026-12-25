@@ -33,7 +33,7 @@ func TestInnerGuardRouteRepairDoesNotRestartNetboxNet(t *testing.T) {
 				return "", nil
 			}
 			return "default dev nb-tun\n", nil
-		case strings.Contains(s, "route replace default dev nb-tun table 805"):
+		case strings.Contains(s, "route add default dev nb-tun table 805"):
 			routeReplaceCalls++
 			missingRoute = false
 			return "", nil
@@ -65,7 +65,7 @@ func TestInnerGuardRouteRepairDoesNotRestartNetboxNet(t *testing.T) {
 		t.Fatalf("expected direct route repair, got r=%v missingRoute=%v missingRule=%v err=%v", r, missingRoute, missingRule, err)
 	}
 	if restartCalls != 0 || routeReplaceCalls != 1 {
-		t.Fatalf("expected 0 restarts and 1 route replace, got restarts=%d replaces=%d", restartCalls, routeReplaceCalls)
+		t.Fatalf("expected 0 restarts and 1 route add, got restarts=%d replaces=%d", restartCalls, routeReplaceCalls)
 	}
 
 	// Repeated consecutive route losses also repair immediately (no 4s restart backoff on direct route repair)
@@ -136,7 +136,7 @@ func TestInnerGuardTproxyChecksAndRepairsTable804(t *testing.T) {
 				return "", nil
 			}
 			return "local 0.0.0.0/0 dev lo\n", nil
-		case strings.Contains(s, "route replace local 0.0.0.0/0 dev lo table 804"):
+		case strings.Contains(s, "route add local 0.0.0.0/0 dev lo table 804"):
 			sawReplace804 = true
 			missingRoute = false
 			return "", nil

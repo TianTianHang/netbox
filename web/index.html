@@ -207,7 +207,7 @@
       <span class="pill pill-gray" id="conn-pill"><span class="dot"></span><span id="conn-text">连接中…</span></span>
       <label class="check"><input type="checkbox" id="auto-refresh" checked> 自动刷新 (3s)</label>
       <button type="button" id="refresh-btn" title="立即拉取最新状态">刷新状态</button>
-      <button type="button" class="primary" id="reconcile-btn" title="重新扫描 Netlink 网卡与组网贡献，重渲染配置并 sing-box check 后平滑热重载">立即同步并重载</button>
+      <button type="button" class="primary" id="reconcile-btn" title="重新扫描 Netlink 网卡与组网贡献，重渲染配置并 sing-box check 后平滑热重载">立即同步</button>
     </div>
   </header>
 
@@ -254,7 +254,11 @@
       <h2 id="vpn-h">组网适配器状态 <span class="count" id="vpn-count"></span></h2>
       <span class="muted" style="font-size:12px">仅报告 netboxd 视角；宿主引流开关请用 <code class="mono">net-box status</code> 查看</span>
     </div>
+    <p class="hint">仅保护 IPv4。暂停 VPN 会解除该线路独占的动态网段保护。显式保护仍然生效。</p>
     <div class="vpn-grid" id="vpn-grid"><div class="empty">正在加载组网状态…</div></div>
+    <h3>IPv4 路由与主备状态</h3>
+    <div class="hint" id="route-alert"></div>
+    <div class="table-wrap"><table><thead><tr><th>目的网段</th><th>新连接出口</th><th>按优先级排序的线路</th></tr></thead><tbody id="routes"></tbody></table></div>
   </section>
 
   <!-- 反向端口映射 -->
@@ -452,13 +456,23 @@
         return '<div class="vpn-card' + (v.enabled ? "" : " dim") + '">' +
           '<div class="vpn-head"><span class="vpn-name">' + esc(name) + "</span>" + stateBadge(v.state) + "</div>" +
           '<div class="kv"><span>PID: <code class="mono">' + (v.pid ? esc(v.pid) : "—") + "</code></span>" +
-          "<span>启用: " + (v.enabled ? "是" : "否") + "</span></div>" +
+          "<span>期望状态 " + (v.desired ? "开启" : "关闭") + "</span></div>" +
           '<div class="kv"><span>接口:</span><div class="chips">' + chips(v.interfaces) + "</div></div>" +
           '<div class="kv"><span>CIDR:</span><div class="chips">' + chips(v.cidrs) + "</div></div>" +
+          (v.managed ? '<button type="button" data-vpn="' + esc(name) + '" data-next="' + (!v.desired) + '">' + (v.desired ? "暂停线路" : "恢复线路") + "</button>" : "") +
           (v.detail ? '<div class="detail">' + esc(v.detail) + "</div>" : "") +
           "</div>";
       }).join("");
     }
+
+    var plane = st.plane || {};
+    $("route-alert").textContent = plane.error ? "路由状态不可用，下面显示上次结果。" + plane.error : "";
+    $("routes").innerHTML = list(plane.routes).map(function (route) {
+      var paths = list(route.paths);
+      var chosen = paths.find(function (p) { return p.healthy; });
+      return "<tr><td>" + esc(route.cidr) + "</td><td>" + (chosen ? esc(chosen.name) : "阻断") +
+        "</td><td>" + paths.map(function (p) { return esc(p.name) + (p.healthy ? " 可用" : " 故障"); }).join(" · ") + "</td></tr>";
+    }).join("") || '<tr><td colspan="3">当前没有接管的 VPN 网段</td></tr>';
 
     // Forwards table
     var fws = list(st.reverse_forwards);
@@ -554,7 +568,7 @@
       clearTimeout(timer);
       state.busy = false;
       btn.disabled = false;
-      btn.textContent = "立即同步并重载";
+      btn.textContent = "立即同步";
     });
   }
 
@@ -582,6 +596,16 @@
   $("hash-btn").addEventListener("click", copyHash);
   $("reconcile-btn").addEventListener("click", reconcile);
   $("refresh-btn").addEventListener("click", function () { refresh(); });
+
+  $("vpn-grid").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-vpn]");
+    if (!b) return;
+    var enabled = b.dataset.next === "true";
+    if (!enabled && !window.confirm("暂停 " + b.dataset.vpn + " 并释放该线路独占的动态路由保护？")) return;
+    b.disabled = true;
+    api("/api/v1/vpn", {method:"POST", body:{name:b.dataset.vpn, enabled:enabled}})
+      .then(refresh).catch(function (err) { b.disabled = false; toast(err.message, "err"); });
+  });
 
   // Event delegation for dynamically rendered delete buttons
   $("fwd-tbody").addEventListener("click", function (ev) {
