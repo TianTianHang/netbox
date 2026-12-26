@@ -154,7 +154,7 @@ let
   # If the container sing-box/net-box-net data plane never becomes ready (or kernel lacks NFT_TPROXY
   # in tproxy mode), this script exits non-zero WITHOUT leaving half-installed host rules.
   redirectStart = pkgs.writeShellScript "net-box-redirect-start" ''
-    set -eu
+    set -euo pipefail
     ${mkdir} -p /run/net-box
 
     if [ -e "${disableFlag}" ]; then
@@ -172,7 +172,11 @@ let
         echo "netbox: off flag appeared during readiness wait; aborting" >&2
         exit 1
       fi
-      if ${innerCheck}; then
+      # sing-box can accept traffic before netboxd's first netlink snapshot.
+      # Use the same deadline for both. An empty route set is valid.
+      if ${innerCheck} &&
+         ${curl} --noproxy '*' -fsS --max-time 2 "http://${cfg.localAddress}:${toString cfg.managementPort}/api/v1/plane" |
+           ${pkgs.jq}/bin/jq -e 'has("routes") and ((.error // "") == "")' >/dev/null; then
         break
       fi
       if [ "$(${date} +%s)" -ge "$deadline" ]; then
