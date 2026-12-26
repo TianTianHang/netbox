@@ -133,85 +133,12 @@ let
     innerInterface = "eth0";
   });
 
-  # DNS architecture:
-  # - Queries arriving from container-local processes (inbound dns-in, i.e. /etc/resolv.conf -> 127.0.0.1)
-  #   get REAL upstream answers (except privateDomains which go to privateDNSServers). This prevents local
-  #   daemons like tailscaled from receiving FakeIP addresses they cannot map back to domains.
-  # - DNS hijacked from host traffic (tproxy-in / tun-in, any port 53 packet) hits query_type rule -> FakeIP
-  #   (except privateDomains which match first and always return real private DNS answers).
-  # - Private domain rules MUST precede the fakeip query_type rule.
-  privateServers =
-    lib.imap1 (i: ipAddr: { tag = "private-dns-${toString i}"; type = "udp"; server = ipAddr; }) ns.privateDNSServers;
-
-  privateRules = lib.optionals (ns.privateDomains != [ ] && ns.privateDNSServers != [ ]) [
-    { domain_suffix = ns.privateDomains; server = "private-dns-1"; }
-  ];
-
-  tunInbounds = lib.optionals (!isTproxy) [
-    {
-      type = "tun";
-      tag = "tun-in";
-      interface_name = "nb-tun";
-      address = [ ns.tunAddress ];
-      mtu = 1500;
-      auto_route = false;
-      strict_route = false;
-    }
-  ];
-
-  # sing-box 1.12 schema (verified with sing-box 1.12.25 `sing-box check`):
-  # - no legacy type:"dns" inbound; direct inbound on port 53 + hijack-dns route action
-  # - route.default_domain_resolver required to avoid 1.12 deprecation warning
-  # - auto_detect_interface = false on purpose: loop prevention is structural (only eth0 PREROUTING
-  #   is intercepted, never sing-box's locally generated OUTPUT). Leaving interface unbound lets
-  #   kernel route mesh CIDRs via tailscale0 / wg* / et* (including Tailscale's policy routing table 52).
-  bootstrapConfig = {
-    log = {
-      level = "info";
-      timestamp = true;
-    };
-    dns = {
-      servers =
-        (lib.imap1 (i: ipAddr: { tag = "bootstrap-dns-${toString i}"; type = "udp"; server = ipAddr; }) ns.upstreamDNS)
-        ++ [
-          { tag = "fakeip"; type = "fakeip"; inet4_range = ns.fakeIPRange; }
-        ]
-        ++ privateServers;
-      rules = privateRules ++ [
-        { inbound = [ "dns-in" ]; server = "bootstrap-dns-1"; }
-        { query_type = [ "A" "AAAA" ]; server = "fakeip"; rewrite_ttl = 1; }
-      ];
-      independent_cache = true;
-    };
-    inbounds = [
-      {
-        type = "tproxy";
-        tag = "tproxy-in";
-        listen = "0.0.0.0";
-        listen_port = ns.proxyPort;
-      }
-      {
-        type = "direct";
-        tag = "dns-in";
-        listen = "0.0.0.0";
-        listen_port = ns.dnsPort;
-      }
-    ] ++ tunInbounds;
-    outbounds = [
-      { type = "direct"; tag = "direct"; }
-    ];
-    route = {
-      default_domain_resolver = "bootstrap-dns-1";
-      rules = [
-        { inbound = [ "dns-in" ]; action = "hijack-dns"; }
-        { port = 53; action = "hijack-dns"; }
-      ];
-      final = "direct";
-      auto_detect_interface = false;
-    };
-  };
-
-  bootstrapJSON = pkgs.writeText "netbox-sing-box-bootstrap.json" (builtins.toJSON bootstrapConfig);
+  # Render the same static DNS groups and matching rules used by netboxd.
+  # The build never reads the persistent data directory or proxy credentials.
+  bootstrapJSON = pkgs.runCommand "netbox-sing-box-bootstrap.json" { } ''
+    ${netboxdPkg}/bin/netboxd -render-bootstrap -config ${netboxdJSON} > "$out"
+    ${singBoxPkg}/bin/sing-box check -c "$out"
+  '';
 
   singBoxBootstrap = pkgs.writeShellScript "netbox-sing-box-bootstrap" ''
     set -eu

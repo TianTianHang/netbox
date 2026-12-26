@@ -241,6 +241,21 @@ func domainRoots(suffixes []string) []string {
 // Render builds a complete sing-box 1.12+ configuration document from base settings plus
 // dynamic CIDR/domain discoveries.
 func Render(in RenderInput) ([]byte, []string, []string, error) {
+	overlay, err := loadUserOverlay(in.Settings.SingBoxDir)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return render(in, overlay)
+}
+
+// RenderBootstrap is safe for the Nix store. Never read outbounds.json,
+// which can contain proxy credentials and is only available at runtime.
+func RenderBootstrap(in RenderInput) ([]byte, error) {
+	b, _, _, err := render(in, UserOverlay{})
+	return b, err
+}
+
+func render(in RenderInput, overlay UserOverlay) ([]byte, []string, []string, error) {
 	s := in.Settings
 	groups := buildPrivateGroups(in)
 	if s.Routing.Enabled {
@@ -327,10 +342,6 @@ func Render(in RenderInput) ([]byte, []string, []string, error) {
 
 	outbounds := []map[string]any{{"type": "direct", "tag": "direct"}}
 	tags := map[string]struct{}{"direct": {}}
-	overlay, err := loadUserOverlay(s.SingBoxDir)
-	if err != nil {
-		return nil, nil, nil, err
-	}
 	for _, ob := range overlay.Outbounds {
 		tag, _ := ob["tag"].(string)
 		if tag == "" {

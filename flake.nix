@@ -89,6 +89,8 @@
                 services.net-box = lib.mkMerge [
                   {
                     enable = true;
+                    routing.localDomains = [ ".lan" ];
+                    routing.localDNS = [ "192.168.1.1" ];
                     extraProxiedCIDRs = [ "192.168.50.0/24" ];
                     reverseForwards = [
                       { protocol = "tcp"; listenPort = 2222; hostPort = 22; }
@@ -284,16 +286,25 @@
               grep -q "fwmark 804 blackhole" "$TPROXY_NET_START"
               grep -q "fwmark 805 blackhole" "$TUN_NET_START"
               grep -q "priority 806 fwmark 805 blackhole" "$TUN_NET_START"
-              test -e ${cpath}/etc/net-box/bootstrap-sing-box.json
-              grep -q '"type":"tun"' ${tunCpath}/etc/net-box/bootstrap-sing-box.json
-              if grep -q '"type":"tun"' ${cpath}/etc/net-box/bootstrap-sing-box.json; then
-                echo "tproxy container bootstrap must not contain tun inbound" >&2
-                exit 1
-              fi
-
-              # Validate sing-box 1.12 config templates with the real binary
-              sing-box check -c ${cpath}/etc/net-box/bootstrap-sing-box.json
-              sing-box check -c ${tunCpath}/etc/net-box/bootstrap-sing-box.json
+              # Check the actual first-boot documents, including DNS priority before netboxd runs.
+              for cfg in ${cpath}/etc/net-box/bootstrap-sing-box.json ${tunCpath}/etc/net-box/bootstrap-sing-box.json; do
+                sing-box check -c "$cfg"
+                jq -e '
+                  .dns as $dns |
+                  [ $dns.rules[:3][] | . as $rule |
+                    [$rule.domain, $rule.domain_suffix,
+                     ($dns.servers[] | select(.tag == $rule.server) | .server)]
+                  ] == [
+                    [["lan"], [".lan"], "192.168.1.1"],
+                    [["ts.net"], [".ts.net"], "100.100.100.100"],
+                    [["zt.local"], [".zt.local"], "100.100.100.100"]
+                  ] and
+                  $dns.rules[3].inbound == ["dns-in"] and
+                  $dns.rules[4].server == "fakeip"
+                ' "$cfg"
+              done
+              jq -e 'any(.inbounds[]; .type == "tun")' ${tunCpath}/etc/net-box/bootstrap-sing-box.json
+              jq -e 'all(.inbounds[]; .type != "tun")' ${cpath}/etc/net-box/bootstrap-sing-box.json
 
               # netboxd runtime settings JSON: snake_case tags matching internal/config/config.go
               NBJSON=$(readlink -f ${cpath}/etc/net-box/netboxd.json)

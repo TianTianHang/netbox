@@ -66,3 +66,16 @@ func TestRejectExitAndReservedInterfaces(t *testing.T) {
 		t.Fatal("accepted container uplink as VPN")
 	}
 }
+
+func TestExtraDomainsRequirePrivateDNS(t *testing.T) {
+	s := DefaultSettings()
+	s.PrivateDomains, s.PrivateDNSServers = nil, nil
+	s.VPN.Extra = map[string]VPNExtraSettings{"zt": {Enable: true, PrivateDomains: []string{".zt.local"}}}
+	if s.Validate() == nil {
+		t.Fatal("accepted enabled extra VPN domains without a private resolver")
+	}
+	s.VPN.Extra["zt"] = VPNExtraSettings{PrivateDomains: []string{".zt.local"}}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -49,8 +49,15 @@ func (s Settings) Validate() error {
 	if len(s.Routing.LocalDomains) > 0 && len(s.Routing.LocalDNS) == 0 {
 		return fmt.Errorf("local domains require local DNS")
 	}
-	if len(s.PrivateDomains) > 0 && len(s.PrivateDNSServers) == 0 {
-		return fmt.Errorf("private domains require private DNS")
+	if len(s.PrivateDNSServers) == 0 {
+		if len(s.PrivateDomains) > 0 {
+			return fmt.Errorf("private domains require private DNS")
+		}
+		for name, extra := range s.VPN.Extra {
+			if extra.Enable && len(extra.PrivateDomains) > 0 {
+				return fmt.Errorf("VPN %s private domains require private DNS", name)
+			}
+		}
 	}
 	for _, list := range [][]string{s.BypassCIDRs, s.ExtraProxiedCIDRs, s.Routing.Protected, s.Routing.Exclude, {s.FakeIPRange}} {
 		for _, c := range list {

@@ -46,6 +46,8 @@ priorities 声明保护意图，不凭空创建可达性。WireGuard 使用 Allo
 
 ## DNS 和代理上游
 
+首次启动或持久化配置缺失、为空时，sing-box 使用 Nix 构建阶段由 `netboxd -render-bootstrap` 生成并检查的配置。启动和运行阶段采用相同的 DNS 规则，依次匹配 `routing.localDomains`、`privateDomains` 和已启用的 `vpn.extra` 私有域名，再处理普通查询和 FakeIP。启动配置不读取 `outbounds.json`。已有非空配置会保留，netboxd 启动后再应用当前设置、代理配置和动态发现的域名。需要从首次查询起保护的域名应在 Nix 中显式声明。
+
 正常查询由 sing-box 处理。localDomains 匹配 localDNS，privateDomains 匹配 privateDNSServers。私有服务器必须通过 VPN 可达，容器在最终出口确定后阻止私有 DNS 通过 eth0 外发，即使动态 L3 表缺失也会拦截。私有后缀同时覆盖裸域和子域，例如 `.ts.net` 匹配 `ts.net` 和 `node.ts.net`，排除 `notts.net`。代理暂停但 DNS 可用时，宿主改用容器的真实解析入口。
 
 容器 DNS 不可用时，宿主仅在启用 interceptDNS 且配置了本地或私有后缀时使用回环保护套接字。routing.guardPort 默认 19553，可修改。UDP 和 TCP 查询只转发单个标准 IN 问题，移除附加区，匹配受保护后缀时返回 REFUSED。宿主从专用系统用户 `net-box-guard` 读取 UID，不能通过 JSON 指定。套接字未激活、用户缺失或 UID 为 0 时，如果配置了受保护后缀且容器 DNS 不可用，宿主会阻断接管范围内的全部 TCP/UDP 53 请求，包括公共域名查询。加密 DNS、外部应用自建解析链及 IPv6 不在此范围。自定义私有后缀应在 Nix 中明确声明，确保容器离线时宿主仍然知道它们。

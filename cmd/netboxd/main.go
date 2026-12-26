@@ -36,6 +36,7 @@ func main() {
 	dataDir := flag.String("data-dir", "/var/lib/net-box", "persistent data directory (mounted from host)")
 	proxyPort := flag.Int("proxy-port", 7895, "sing-box tproxy/mixed listener port inside the container")
 	singBoxBin := flag.String("sing-box-bin", "", "override sing-box binary path")
+	bootstrap := flag.Bool("render-bootstrap", false, "print static sing-box configuration without reading runtime files")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -53,7 +54,7 @@ func main() {
 		if cs, err := config.Load(*configPath); err == nil {
 			s = cs
 			loadedConfig = true
-		} else if !explicit["config"] && errors.Is(err, os.ErrNotExist) {
+		} else if !*bootstrap && !explicit["config"] && errors.Is(err, os.ErrNotExist) {
 			log.Printf("netboxd: no settings file at %s; using defaults", *configPath)
 		} else {
 			log.Fatalf("netboxd: invalid config: %v", err)
@@ -77,6 +78,22 @@ func main() {
 	listenAddr := strings.TrimSpace(*listen)
 	if listenAddr == "" {
 		listenAddr = "127.0.0.1:" + strconv.Itoa(s.ManagementPort)
+	}
+
+	if *bootstrap {
+		if !loadedConfig {
+			log.Fatal("-render-bootstrap requires a settings file")
+		}
+		// No adapters are started. Only their declarative hints are available.
+		input := renderInput(s, nil, vpn.NewManager(s).Contributions(context.Background()))
+		b, err := singbox.RenderBootstrap(input)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if _, err = os.Stdout.Write(b); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 
 	if err := bootstrapDirs(s); err != nil {
@@ -160,32 +177,8 @@ func main() {
 		if _, err := watcher.ScanOnce(c); err != nil {
 			log.Printf("netwatch: scan before reconcile failed (using last snapshot): %v", err)
 		}
-		snap := watcher.Snapshot()
-		cidrs := append([]string(nil), snap.CIDRs...)
-		groups := []singbox.PrivateGroup{{Domains: s.Routing.LocalDomains, Servers: s.Routing.LocalDNS}, {
-			Domains: s.PrivateDomains,
-			Servers: s.PrivateDNSServers,
-		}}
-		for _, contrib := range vpnMgr.Contributions(c) {
-			cidrs = append(cidrs, contrib.CIDRs...)
-			if len(contrib.PrivateDomains) > 0 {
-				srvs := contrib.PrivateDNS
-				if len(srvs) == 0 {
-					srvs = s.PrivateDNSServers
-				}
-				groups = append(groups, singbox.PrivateGroup{Domains: contrib.PrivateDomains, Servers: srvs})
-			}
-		}
-		// The L3 plane routes both forwarded connections and sing-box sockets.
-		// No live path, probe or route belongs in the sing-box config hash.
-		if s.Routing.Enabled {
-			cidrs = nil
-		}
-		res, err := sbMgr.Apply(c, singbox.RenderInput{
-			Settings:      s,
-			DirectCIDRs:   cidrs,
-			PrivateGroups: groups,
-		})
+		input := renderInput(s, watcher.Snapshot().CIDRs, vpnMgr.Contributions(c))
+		res, err := sbMgr.Apply(c, input)
 		if err != nil {
 			log.Printf("singbox: apply failed (previous running config kept): %v", err)
 		}
@@ -280,6 +273,26 @@ func main() {
 	}
 	// Give background cleanup a moment to finish terminating child VPN daemons.
 	time.Sleep(300 * time.Millisecond)
+}
+
+// Keep DNS group priority identical before and after netboxd starts.
+func renderInput(s config.Settings, cidrs []string, hints []vpn.Contribution) singbox.RenderInput {
+	input := singbox.RenderInput{Settings: s, PrivateGroups: []singbox.PrivateGroup{
+		{Domains: s.Routing.LocalDomains, Servers: s.Routing.LocalDNS},
+		{Domains: s.PrivateDomains, Servers: s.PrivateDNSServers},
+	}}
+	if !s.Routing.Enabled {
+		input.DirectCIDRs = append([]string(nil), cidrs...)
+	}
+	for _, hint := range hints {
+		if !s.Routing.Enabled {
+			input.DirectCIDRs = append(input.DirectCIDRs, hint.CIDRs...)
+		}
+		if len(hint.PrivateDomains) > 0 {
+			input.PrivateGroups = append(input.PrivateGroups, singbox.PrivateGroup{Domains: hint.PrivateDomains, Servers: hint.PrivateDNS})
+		}
+	}
+	return input
 }
 
 func bootstrapDirs(s config.Settings) error {
