@@ -46,6 +46,28 @@ NETBOX_TEST_WIREGUARD=1 go test -count=1 -v ./internal/vpn -run TestWireGuardUse
 
 ## 自动化集成测试
 
+### 工作流和覆盖率
+
+在仓库根目录执行，使用 `flake.lock` 锁定的工具版本。
+
+```bash
+nix shell --inputs-from . nixpkgs#go nixpkgs#sing-box nixpkgs#jq \
+  nixpkgs#actionlint nixpkgs#shellcheck -c bash tests/quality.sh
+nix develop --no-update-lock-file .#browser -c bash tests/browser.sh
+```
+
+脚本会打印临时输出目录。可设置 `QUALITY_REPORT` 或 `BROWSER_REPORT` 指定绝对路径。Actions 的 `go-coverage` 包含逐行覆盖率 `coverage.html`、原始 profile、函数统计和测试事件。覆盖率只统计非特权 Go 测试，不包含独立命名空间、浏览器、NixOS 虚拟机或竞态检测任务。当前用于观察覆盖情况，不设置最低百分比。
+
+`tests/kernel-cases.txt` 按 C 语言环境排序，每行写内部包名和测试名。普通 Go 测试报告的跳过清单必须与它完全相同。Linux 任务逐条执行并要求每条都有明确的 PASS 记录。添加需特权的测试时同步更新该清单，普通测试不应依赖跳过来适配运行环境。
+
+### 浏览器回归
+
+`TestConsoleBrowser` 用本机临时端口启动项目 HTTP 服务，Chromium 在 1440×900 和 390×844 两个视口加载内嵌页面。用例覆盖导航和页面宽度、配色与刷新偏好、线路暂停和恢复、主备与阻断筛选、端口映射增删改、保留端口报错、手动同步、状态请求中断时禁写及重连。测试使用真实的 Go 请求校验、序列化和端口映射管理器，模拟 VPN、路由、接口与 sing-box 状态。浏览器内的线路显示不代表真实流量已切换。
+
+测试在临时目录保存映射状态，运行期间会短暂监听临时端口，建议在隔离的 Linux 测试机执行。失败时检查 `browser-diagnostics` 中的日志和可用的截图、Playwright trace。
+
+### 双模式虚拟机
+
 在支持 KVM 的 x86_64 Linux 上，运行以下命令即可独立复现两个虚拟机任务。使用仓库的 `flake.lock`，构建用户必须能访问 `/dev/kvm`。
 
 ```bash
