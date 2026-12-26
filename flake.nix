@@ -15,7 +15,10 @@
     {
       packages = forAllSystems (system:
         let pkgs = nixpkgs.legacyPackages.${system};
+            vm = mode: import ./tests/vm.nix { inherit pkgs mode; };
         in {
+          vm-tproxy = vm "tproxy";
+          vm-tun = vm "tun";
           netboxd = mkNetboxd pkgs;
           default = self.packages.${system}.netboxd;
         });
