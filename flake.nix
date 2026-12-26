@@ -15,7 +15,10 @@
     {
       packages = forAllSystems (system:
         let pkgs = nixpkgs.legacyPackages.${system};
+            vm = mode: import ./tests/vm.nix { inherit pkgs mode; };
         in {
+          vm-tproxy = vm "tproxy";
+          vm-tun = vm "tun";
           netboxd = mkNetboxd pkgs;
           default = self.packages.${system}.netboxd;
         });
@@ -299,7 +302,7 @@
                     [["ts.net"], [".ts.net"], "100.100.100.100"],
                     [["zt.local"], [".zt.local"], "100.100.100.100"]
                   ] and
-                  $dns.rules[3].inbound == ["dns-in"] and
+                  $dns.rules[3].inbound == ["dns-in", "dns-host"] and
                   $dns.rules[4].server == "fakeip"
                 ' "$cfg"
               done

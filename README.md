@@ -214,7 +214,7 @@ sudo net-box ui   # 输出管理地址 http://10.233.1.2:9090（有图形桌面�
 | `transparentMode` | `"tproxy"` \| `"tun"` | `"tproxy"` | 容器内部把引流包交给 sing-box 的方式；内核缺 `CONFIG_NFT_TPROXY` 时用 `"tun"` |
 | `tunAddress` | `str` | `"172.31.255.1/30"` | `tun` 模式下 sing-box `nb-tun` 接口地址（不得与 `fakeIPRange` 重叠） |
 | `proxyPort` | `port` | `7895` | 容器内 sing-box 接收透明代理流量的端口（tproxy/tun 均同时监听 TCP tproxy 端口供健康检查） |
-| `dnsPort` | `port` | `53` | 容器内 sing-box `dns-in`（direct 类型）监听端口，供容器本地进程做真实 DNS 解析 |
+| `dnsPort` | `port` | `53` | sing-box 在回环地址（`dns-in`）和容器 `localAddress`（`dns-host`）上提供真实 DNS 解析，避免占用 TProxy 应答地址 |
 | `managementPort` | `port` | `9090` | `netboxd` 管理 API 与 Web 控制台监听端口（监听在容器 localAddress） |
 | `autoStart` | `bool` | `true` | 开机是否自动启动 `container@net-box.service`（容器 active 后会通过 `wantedBy` 自动拉起 `net-box-redirect.service`） |
 | `redirectTimeoutSec` | `int` (5–600) | `90` | `net-box-redirect` 等待容器内数据面就绪的最长秒数，超时保留目的地保护 |
@@ -511,7 +511,17 @@ curl -s -H "X-Net-Box: 1" -X DELETE "$BASE/api/v1/forwards?protocol=tcp&listen_p
 
 以下命令均在**宿主机**上执行。假设默认 `localAddress = "10.233.1.2"`。
 
-### 9.1 构建与静态验证
+### 9.1 GitHub Actions 与本地验证
+
+[net-box CI](https://github.com/TianTianHang/netbox/actions/workflows/test.yml) 在每个 PR 和推送到 `main` 时运行，也可以在 Actions 页面手动触发。五个任务并行执行，任意一项失败都会让本次检查失败。
+
+| 任务 | 验证范围 |
+| --- | --- |
+| Flake checks × 2 | x86_64 和 aarch64 原生构建宿主及容器，执行 Go 竞态检测、真实 sing-box 配置校验、LKL 防火墙测试与模块断言 |
+| Go vet and Linux network tests | 静态检查，在独立命名空间逐项执行 5 个特权测试，跳过或未匹配到测试也判失败 |
+| NixOS container × 2 | x86_64 KVM 虚拟机分别启动 TProxy 和 TUN，实测双 WireGuard 主备、Proxy over VPN、DNS、访问控制、端口转发及停机恢复 |
+
+虚拟机内的对端、密钥、DNS 和 SOCKS5 服务均为临时测试设施。无需提供 VPN 凭据。虚拟机失败时可在 Actions 下载对应的 `vm-*-log`，保留 7 天。详见[集成测试说明](docs/ROADMAP.md#自动化集成测试)。
 
 在仓库目录：
 

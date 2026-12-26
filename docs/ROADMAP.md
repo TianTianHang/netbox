@@ -43,3 +43,27 @@ NETBOX_TEST_WIREGUARD=1 go test -count=1 -v ./internal/vpn -run TestWireGuardUse
 | T25 | 强制终止用户态进程，核对新 PID、UP 标志、地址、MTU、Peer 集合和独占网段可达性。运行期间分别删除地址、移除 Peer、关闭接口，检查每次自动修复。 |
 | T52、T53 | 保留优先级 1805 的外部规则，分别移除表 805 路由和规则、仅移除规则。检查两种场景均补回 805 且不影响 1805。 |
 | OBS-04 | 保留表和归属标记，清空 vpn_nat 链。检查下一轮恢复其内容，后续不重复重建。 |
+
+## 自动化集成测试
+
+在支持 KVM 的 x86_64 Linux 上，运行以下命令即可独立复现两个虚拟机任务。使用仓库的 `flake.lock`，构建用户必须能访问 `/dev/kvm`。
+
+```bash
+nix build --no-update-lock-file --no-link -L .#vm-tproxy
+nix build --no-update-lock-file --no-link -L .#vm-tun
+```
+
+`tests/vm.nix` 启动 NixOS，加载仓库的真实模块。`tests/integration.sh` 仅供该虚拟机内部使用。客体内的网络命名空间模拟公网和私有服务。两条 WireGuard 隧道通过 `vpn.extra` 托管，使用运行时生成的密钥。直连与两个隧道各有独立源地址，HTTP、SOCKS5 测试端点和私有 DNS 均返回实际观察到的地址。
+
+- 先验证直连可达，再分别执行单线暂停、恢复和对端掉线，在主线、备线和恢复后的主线上核对真实请求，并检查 sing-box 的 PID 与重载次数。
+- 让两条线路同时不可用，检查受保护流量超时且模拟公网入口计数为零。暂停代理后验证普通流量直连、公共解析从 FakeIP 切回真实 DNS、VPN 仍可达。停止容器后验证私有 DNS 被拒绝、公共 DNS 可用。
+- 验证 Web UI、管理请求限制、声明式 TCP 与动态 UDP 反向映射，重启后验证动态映射和宿主默认路由、解析器配置。
+
+在一次性 Linux 测试机上复现 Go 特权测试，需要 sudo 和内核 TUN、dummy、nftables 支持。
+
+```bash
+nix shell --inputs-from . nixpkgs#go nixpkgs#iproute2 nixpkgs#nftables \
+  nixpkgs#wireguard-go nixpkgs#wireguard-tools -c bash tests/kernel.sh
+```
+
+自动化覆盖上述 IPv4 场景。真实 Tailscale、EasyTier 控制面、物理网络切换和长时间稳定性仍需单独验收。
