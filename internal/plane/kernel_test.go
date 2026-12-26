@@ -31,7 +31,7 @@ func TestAllocateAndOwn(t *testing.T) {
 func TestUnknownTableUntouched(t *testing.T) {
 	d := t.TempDir()
 	f := filepath.Join(d, "nft")
-	if err := os.WriteFile(f, []byte("#!/bin/sh\ncase \"$1\" in list) echo 'table inet nb';; *) touch "+d+"/changed;; esac\n"), 0700); err != nil {
+	if err := os.WriteFile(f, []byte("#!/bin/sh\ncase \"$1\" in list|-s) echo 'table inet nb';; *) touch "+d+"/changed;; esac\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	k := Kernel{dir: d, nft: f, table: "nb", Owner: "other"}

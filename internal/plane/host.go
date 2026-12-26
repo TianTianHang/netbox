@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,7 +23,19 @@ func PreviewHost(s config.Settings) string {
 	return "table inet netbox {\n" + hostRules(s, nil, []string{"10.42.0.0/16"}, 1000, true, true) + "\n}\n"
 }
 
-func hostRules(s config.Settings, local, learned []string, id int, proxy, dns bool) string {
+func localOverlaps(local, learned, protected []string) []string {
+	var overlaps []string
+	for _, l := range local {
+		p := netip.MustParsePrefix(l)
+		if contains(learned, p) || contains(protected, p) {
+			overlaps = append(overlaps, l)
+		}
+	}
+	sort.Strings(overlaps)
+	return slices.Compact(overlaps)
+}
+
+func hostRules(s config.Settings, overlaps, learned []string, id int, proxy, dns bool) string {
 	var out, nat strings.Builder
 	fmt.Fprintf(&out, `chain dispatch {
  type route hook output priority mangle; policy accept;
@@ -63,13 +76,7 @@ func hostRules(s config.Settings, local, learned []string, id int, proxy, dns bo
 	}
 	// Connected LANs win over overlapping VPNs. Never exempt an entire
 	// VPN prefix merely because it contains a smaller local LAN.
-	for _, l := range local {
-		p := netip.MustParsePrefix(l)
-		if contains(learned, p) || contains(s.Routing.Protected, p) {
-			log.Printf("local network %s overlaps VPN/protected space; keeping local route", l)
-			match([]string{l}, "return")
-		}
-	}
+	match(overlaps, "return")
 	match(learned, send)
 	if proxy {
 		match(s.Routing.Protected, send)
@@ -173,7 +180,15 @@ func Host(ctx context.Context, s config.Settings, dir string, proxy, ready, clea
 			local = append(local, r.Dst.String())
 		}
 	}
-	sort.Strings(local)
+	// Each host tick runs in a fresh process. Persist the last warning
+	// set alongside the committed leases, including a return to no overlap.
+	overlaps := localOverlaps(local, learned, s.Routing.Protected)
+	if !slices.Equal(overlaps, k.LocalOverlaps) {
+		if len(overlaps) > 0 {
+			log.Printf("local networks %v overlap VPN/protected space; keeping local routes", overlaps)
+		}
+		k.LocalOverlaps = overlaps
+	}
 	id := 0
 	used := map[string]bool{}
 	if live {
@@ -185,7 +200,7 @@ func Host(ctx context.Context, s config.Settings, dir string, proxy, ready, clea
 			used["host"] = true
 		}
 	}
-	rules := hostRules(s, local, learned, id, proxy && ready && live, ready && live)
+	rules := hostRules(s, overlaps, learned, id, proxy && ready && live, ready && live)
 	if e := k.commit(ctx, rules, used); e != nil {
 		return e
 	}

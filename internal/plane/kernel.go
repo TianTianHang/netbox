@@ -32,10 +32,12 @@ type Lease struct {
 	Path  Path
 }
 type Kernel struct {
-	Owner   string
-	Leases  map[string]Lease
-	Retired []Lease
-	Digest  string
+	Owner         string
+	Leases        map[string]Lease
+	Retired       []Lease
+	Digest        string
+	LiveDigest    string
+	LocalOverlaps []string `json:",omitempty"`
 
 	dir, nft, table string
 	rules           []nl.Rule
@@ -241,6 +243,19 @@ func (k *Kernel) nftCmd(ctx context.Context, script string, args ...string) (str
 	return string(out), nil
 }
 
+// Use the kernel's normalized, numeric rendering. Stateless output
+// excludes packet/byte counters so traffic does not trigger a rebuild.
+func (k *Kernel) liveDigest(ctx context.Context) (string, error) {
+	out, err := k.nftCmd(ctx, "", "-s", "-n", "list", "table", "inet", k.table)
+	if err != nil {
+		return "", err
+	}
+	if !strings.Contains(out, `comment "`+k.Owner+`"`) {
+		return "", fmt.Errorf("refusing to modify unowned table inet %s", k.table)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(out))), nil
+}
+
 // Commit the entire nft table as one transaction, then retire the previous
 // paths. A failed batch leaves the previous selectors in force.
 func (k *Kernel) commit(ctx context.Context, body string, used map[string]bool) error {
@@ -252,17 +267,15 @@ func (k *Kernel) commit(ctx context.Context, body string, used map[string]bool) 
 	exists := strings.Contains("\n"+tables+"\n", "\n"+name+"\n")
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
 	batch := ""
+	live := ""
 	if exists {
-		old, err := k.nftCmd(ctx, "", "list", "table", "inet", k.table)
+		live, err = k.liveDigest(ctx)
 		if err != nil {
 			return err
 		}
-		if !strings.Contains(old, `comment "`+k.Owner+`"`) {
-			return fmt.Errorf("refusing to modify unowned %s", name)
-		}
 		batch = "delete " + name + "\n"
 	}
-	if !exists || digest != k.Digest || body == "" {
+	if !exists || digest != k.Digest || live != k.LiveDigest || body == "" {
 		if body != "" {
 			if err = k.persist(); err != nil {
 				return err
@@ -271,6 +284,13 @@ func (k *Kernel) commit(ctx context.Context, body string, used map[string]bool) 
 		}
 		if batch != "" {
 			if _, err = k.nftCmd(ctx, batch, "-f", "-"); err != nil {
+				return err
+			}
+		}
+		k.LiveDigest = ""
+		if body != "" {
+			k.LiveDigest, err = k.liveDigest(ctx)
+			if err != nil {
 				return err
 			}
 		}
