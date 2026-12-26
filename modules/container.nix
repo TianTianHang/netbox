@@ -342,8 +342,10 @@ in
   networking.nftables.tables.netbox_mgmt = {
     family = "inet";
     content = ''
-      chain guard_output {
-        type filter hook output priority filter; policy accept;
+      # OUTPUT can still see eth0 before a policy mark changes the egress.
+      # Check the final device even when the dynamic L3 table is absent.
+      chain guard_private_dns {
+        type filter hook postrouting priority filter; policy accept;
         ${lib.optionalString (ns.privateDNSServers != [ ]) "oifname \"eth0\" ip daddr { ${lib.concatStringsSep ", " ns.privateDNSServers} } meta l4proto { tcp, udp } th dport 53 drop"}
       }
       chain input {

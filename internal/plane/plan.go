@@ -147,6 +147,49 @@ func plan(s config.Settings, history History, states []vpn.Status, snap netwatch
 	return out
 }
 
+// A resolver can reuse one UDP socket across failover. The previous
+// conntrack entry would keep its old SNAT address even after rerouting.
+// Scope private UDP DNS to the selected lease before conntrack lookup,
+// assigning the same zone to replies. Other UDP flows retain their pins.
+func dnsZones(s config.Settings, routes []Route) string {
+	var outgoing, incoming strings.Builder
+	for _, server := range s.PrivateDNSServers {
+		addr, err := netip.ParseAddr(server)
+		if err != nil || !addr.Is4() {
+			continue
+		}
+		// Routes are ordered longest prefix first, including blocked routes.
+		for _, r := range routes {
+			if !netip.MustParsePrefix(r.CIDR).Contains(addr) {
+				continue
+			}
+			for _, p := range r.Paths {
+				if !p.Healthy {
+					continue
+				}
+				query := fmt.Sprintf("ip daddr %s udp dport 53 ct zone set %d\n", server, p.Mark)
+				outgoing.WriteString(query)
+				if !s.InterceptDNS {
+					incoming.WriteString("iifname \"eth0\" " + query)
+				}
+				fmt.Fprintf(&incoming, "iifname %q ip saddr %s udp sport 53 ct zone set %d\n", p.Path.Device, server, p.Mark)
+				break
+			}
+			break
+		}
+	}
+	if outgoing.Len() == 0 {
+		return ""
+	}
+	return fmt.Sprintf(`chain dns_out {
+ type filter hook output priority raw; policy accept;
+ %s}
+chain dns_in {
+ type filter hook prerouting priority raw; policy accept;
+ %s}
+`, outgoing.String(), incoming.String())
+}
+
 func innerRules(s config.Settings, routes []Route) string {
 	var choose, guard, nat, marks strings.Builder
 	// Only local DNS may go to a LAN resolver via eth0. VPN DNS must never
@@ -164,7 +207,9 @@ func innerRules(s config.Settings, routes []Route) string {
 			if !seen[p.Mark] {
 				fmt.Fprintf(&marks, "meta mark %d return\n", p.Mark)
 				fmt.Fprintf(&guard, "meta mark %d oifname != %q drop\n", p.Mark, p.Path.Device)
-				fmt.Fprintf(&nat, "iifname \"eth0\" meta mark %d oifname %q masquerade\n", p.Mark, p.Path.Device)
+				// A local socket may have selected the eth0 address before
+				// OUTPUT rerouted it. SNAT both local and forwarded flows.
+				fmt.Fprintf(&nat, "meta mark %d oifname %q masquerade\n", p.Mark, p.Path.Device)
 				seen[p.Mark] = true
 			}
 			if !p.Healthy {
@@ -185,7 +230,7 @@ func innerRules(s config.Settings, routes []Route) string {
 	if s.InterceptDNS {
 		dns = "meta l4proto { tcp, udp } th dport 53 return"
 	}
-	return fmt.Sprintf(`chain select_path {
+	return dnsZones(s, routes) + fmt.Sprintf(`chain select_path {
  ip daddr { %s, %s, 127.0.0.0/8 } return
  %s}
 chain incoming {

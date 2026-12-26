@@ -86,6 +86,12 @@ func TestDNSAndRouteRuleOrderingAndExclusion(t *testing.T) {
 		t.Fatalf("route base settings wrong: %v", rt)
 	}
 	rr := rt["rules"].([]any)
+	for _, rule := range []map[string]any{r0, rr[2].(map[string]any)} {
+		roots, ok := rule["domain"].([]any)
+		if !ok || len(roots) != 1 || roots[0] != "ts.net" {
+			t.Fatalf("missing exact private domain in %v", rule)
+		}
+	}
 	lastCIDR := rr[len(rr)-1].(map[string]any)
 	if lastCIDR["outbound"] != "direct" || lastCIDR["action"] != "route" {
 		t.Fatalf("last route rule should be CIDR direct, got %v", lastCIDR)

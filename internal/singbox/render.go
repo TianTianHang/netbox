@@ -228,6 +228,16 @@ func CompactCIDRs(cidrs []string, fakeIPRange string) []string {
 	return out
 }
 
+// A leading dot in a sing-box suffix covers subdomains only. Include
+// the apex explicitly, as in the offline DNS guard and upstream pinning.
+func domainRoots(suffixes []string) []string {
+	roots := make([]string, 0, len(suffixes))
+	for _, suffix := range suffixes {
+		roots = append(roots, strings.TrimPrefix(suffix, "."))
+	}
+	return roots
+}
+
 // Render builds a complete sing-box 1.12+ configuration document from base settings plus
 // dynamic CIDR/domain discoveries.
 func Render(in RenderInput) ([]byte, []string, []string, error) {
@@ -280,6 +290,7 @@ func Render(in RenderInput) ([]byte, []string, []string, error) {
 	for gi, g := range groups {
 		dnsRules = append(dnsRules, map[string]any{
 			"domain_suffix": g.Domains,
+			"domain":        domainRoots(g.Domains),
 			"server":        fmt.Sprintf("private-dns-%d-1", gi+1),
 		})
 	}
@@ -367,6 +378,7 @@ func Render(in RenderInput) ([]byte, []string, []string, error) {
 	if len(allDomains) > 0 {
 		routeRules = append(routeRules, map[string]any{
 			"domain_suffix": allDomains,
+			"domain":        domainRoots(allDomains),
 			"action":        "route",
 			"outbound":      "direct",
 		})

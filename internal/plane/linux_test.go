@@ -2,15 +2,14 @@ package plane
 
 import (
 	"context"
-	nl "github.com/vishvananda/netlink"
 	"net"
 	"netbox/internal/config"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 // Run only in a disposable Linux VM/netns. Requires nft, iproute2 and NET_ADMIN.
@@ -60,35 +59,55 @@ func TestLinuxPolicy(t *testing.T) {
 	}
 	used := map[string]bool{"a": true, "b": true}
 	routes := []Route{{"10.42.0.0/16", []Candidate{{"a", a, first, true}, {"b", b, second, true}}}, {"10.43.0.0/16", nil}}
+	run("ip", "addr", "add", "10.98.1.2/24", "dev", "wgtest")
+	run("ip", "addr", "add", "10.98.2.2/24", "dev", "ettest")
 	run("ip", "addr", "add", "192.0.2.1/24", "dev", "ve-net-box")
 	run("ip", "route", "add", "10.42.0.0/16", "dev", "ve-net-box")
-	dial := func() *net.UDPConn {
-		conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.ParseIP("10.42.0.1"), Port: 9099})
+	// Simulate a peer enforcing per-tunnel AllowedIPs. Sending with
+	// the address chosen by the main route must fail this check.
+	run("nft", "add", "table", "inet", "nb_peer")
+	defer exec.Command("nft", "delete", "table", "inet", "nb_peer").Run()
+	run("nft", "add chain inet nb_peer source { type filter hook postrouting priority 110; policy accept; }")
+	run("nft", `add rule inet nb_peer source oifname "wgtest" ip saddr != 10.98.1.2 drop`)
+	run("nft", `add rule inet nb_peer source oifname "ettest" ip saddr != 10.98.2.2 drop`)
+	s.PrivateDNSServers = []string{"10.42.0.1"}
+	dial := func(port int) *net.UDPConn {
+		conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.ParseIP("10.42.0.1"), Port: port})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return conn
 	}
-	tx := func(name string) uint64 {
-		link, err := nl.LinkByName(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return link.Attrs().Statistics.TxPackets
+	// Count only our IPv4 test packets, not unrelated interface traffic
+	// such as IPv6 router solicitations or address configuration.
+	for _, dev := range []string{"wgtest", "ettest"} {
+		run("nft", `add rule inet nb_peer source ip daddr 10.42.0.1 meta l4proto udp oifname "`+dev+`" counter`)
 	}
+	counts := regexp.MustCompile(`oifname "(wgtest|ettest)" counter packets ([0-9]+)`)
+	wantCounts := map[string]int{"wgtest": 0, "ettest": 0}
 	send := func(conn *net.UDPConn, want string) {
 		t.Helper()
-		a0, b0 := tx("wgtest"), tx("ettest")
 		_, err := conn.Write([]byte("x"))
-		if err != nil && want != "" {
-			t.Fatal(err)
+		if want != "" {
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCounts[want]++
 		}
-		time.Sleep(20 * time.Millisecond)
-		a1, b1 := tx("wgtest"), tx("ettest")
-		if (a1 > a0) != (want == "wgtest") || (b1 > b0) != (want == "ettest") {
-			t.Fatalf("want %q, tx deltas %d/%d", want, a1-a0, b1-b0)
+		out := run("nft", "-n", "list", "chain", "inet", "nb_peer", "source")
+		hits := counts.FindAllStringSubmatch(out, -1)
+		if len(hits) != 2 {
+			t.Fatalf("missing test counters: %s", out)
+		}
+		for _, hit := range hits {
+			if hit[2] != strconv.Itoa(wantCounts[hit[1]]) {
+				t.Fatalf("want %v, got %s", wantCounts, out)
+			}
 		}
 	}
+	// sing-box reuses a connected UDP socket even when the path changes.
+	resolver := dial(53)
+	defer resolver.Close()
 	var backup *net.UDPConn
 	for step, ok := range []bool{true, false, true, false} {
 		if step == 3 {
@@ -98,11 +117,27 @@ func TestLinuxPolicy(t *testing.T) {
 		if err := k.commit(ctx, innerRules(s, routes), used); err != nil {
 			t.Fatal(err)
 		}
-		conn := dial()
+		send(resolver, []string{"wgtest", "ettest", "wgtest", ""}[step])
+		conn := dial(9099)
 		defer conn.Close()
 		switch step {
 		case 0:
 			send(conn, "wgtest")
+			before := run("nft", "-a", "list", "table", "inet", "netbox_test")
+			run("nft", "flush", "chain", "inet", "netbox_test", "vpn_nat")
+			if err := open().commit(ctx, innerRules(s, routes), used); err != nil {
+				t.Fatal(err)
+			}
+			after := run("nft", "-a", "list", "table", "inet", "netbox_test")
+			if !strings.Contains(after, "masquerade") || before == after {
+				t.Fatal("flushed chain not rebuilt", after)
+			}
+			if err := open().commit(ctx, innerRules(s, routes), used); err != nil {
+				t.Fatal(err)
+			}
+			if got := run("nft", "-a", "list", "table", "inet", "netbox_test"); got != after {
+				t.Fatal("unnecessary table replacement")
+			}
 		case 1:
 			backup = conn
 			send(conn, "ettest")
