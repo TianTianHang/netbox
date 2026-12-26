@@ -28,7 +28,7 @@ services.net-box.routing = {
 };
 ```
 
-priorities 声明保护意图，不凭空创建可达性。WireGuard 使用 AllowedIPs，其他适配器使用接口路由或 staticCIDRs。探测按「VPN 名@网段」、VPN 名、自动发现的下一跳依次选择。自动探测 TCP 443 收到拒绝连接也算可达。没有网关且未配置探针时只检查进程和接口状态，不能发现所有远端黑洞。对点到点 VPN 建议配置探针。容器每 3 秒协调一次，宿主默认每 3 秒同步一次，切换时间还包括探测和 Netlink 更新时间。
+priorities 声明保护意图，不凭空创建可达性。WireGuard 使用 AllowedIPs，其他适配器使用接口路由或 staticCIDRs。探测按「VPN 名@网段」、VPN 名、自动发现的下一跳依次选择。自动探测 TCP 443 收到拒绝连接也算可达。没有网关且未配置探针时，线路状态仅代表本地配置就绪。WireGuard 会核对接口是否启用、地址、指定的 MTU 和 Peer 公钥集合。用户态进程重建后会完整下发配置。握手和对端可达性仍需独立验证。对点到点 VPN 建议配置探针。容器每 3 秒协调一次，宿主默认每 3 秒同步一次，切换时间还包括探测和 Netlink 更新时间。
 
 ## 故障与人工操作
 
@@ -46,11 +46,11 @@ priorities 声明保护意图，不凭空创建可达性。WireGuard 使用 Allo
 
 ## DNS 和代理上游
 
-正常查询由 sing-box 处理。localDomains 匹配 localDNS，privateDomains 匹配 privateDNSServers。私有服务器必须通过 VPN 可达，容器会阻止私有 DNS 通过 eth0 外发。代理暂停但 DNS 可用时，宿主改用容器的真实解析入口。
+正常查询由 sing-box 处理。localDomains 匹配 localDNS，privateDomains 匹配 privateDNSServers。私有服务器必须通过 VPN 可达，容器在最终出口确定后阻止私有 DNS 通过 eth0 外发，即使动态 L3 表缺失也会拦截。私有后缀同时覆盖裸域和子域，例如 `.ts.net` 匹配 `ts.net` 和 `node.ts.net`，排除 `notts.net`。代理暂停但 DNS 可用时，宿主改用容器的真实解析入口。
 
-容器 DNS 不可用时，宿主仅在启用 interceptDNS 且配置了本地或私有后缀时使用回环保护套接字。routing.guardPort 默认 19553，可修改。UDP 和 TCP 查询只转发单个标准 IN 问题，移除附加区，匹配受保护后缀时返回 REFUSED。套接字不可用时阻断相关的 53 端口流量。加密 DNS、外部应用自建解析链及 IPv6 不在此范围。自定义私有后缀应在 Nix 中明确声明，确保容器离线时宿主仍然知道它们。
+容器 DNS 不可用时，宿主仅在启用 interceptDNS 且配置了本地或私有后缀时使用回环保护套接字。routing.guardPort 默认 19553，可修改。UDP 和 TCP 查询只转发单个标准 IN 问题，移除附加区，匹配受保护后缀时返回 REFUSED。宿主从专用系统用户 `net-box-guard` 读取 UID，不能通过 JSON 指定。套接字未激活、用户缺失或 UID 为 0 时，如果配置了受保护后缀且容器 DNS 不可用，宿主会阻断接管范围内的全部 TCP/UDP 53 请求，包括公共域名查询。加密 DNS、外部应用自建解析链及 IPv6 不在此范围。自定义私有后缀应在 Nix 中明确声明，确保容器离线时宿主仍然知道它们。
 
-支持 Proxy over VPN。容器 OUTPUT 与从宿主进入的包共用相同的 VPN 选路。代理上游、健康检查、负载均衡和故障切换交给 sing-box。outbounds.json 支持原生 outbounds、final 和 route_rules，用户规则排在系统 DNS、私有域名规则后。不接管 Exit Node，也不支持 VPN over Proxy。仅线路、优先出口或探测结果变化时不重载 sing-box。配置检查失败保留旧文件，SIGHUP 发送失败尝试恢复原文件。信号送达仍需结合服务日志检查实际运行状态。
+支持 Proxy over VPN。容器 OUTPUT 与从宿主进入的包共用相同的 VPN 选路。两种流量都按租约标记和实际 VPN 出口做源地址转换。私有 DNS 的 UDP 53 查询和应答使用所选租约对应的 conntrack zone，切换时可复用同一 UDP 套接字。其他业务连接继续按原策略保留健康出口。代理上游、健康检查、负载均衡和故障切换交给 sing-box。outbounds.json 支持原生 outbounds、final 和 route_rules，用户规则排在系统 DNS、私有域名规则后。不接管 Exit Node，也不支持 VPN over Proxy。仅线路、优先出口或探测结果变化时不重载 sing-box。配置检查失败保留旧文件，SIGHUP 发送失败尝试恢复原文件。信号送达仍需结合服务日志检查实际运行状态。
 
 ## 管理权限
 

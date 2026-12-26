@@ -24,7 +24,22 @@ nix flake check
 以下命令只在一次性 Linux 虚拟机或隔离网络命名空间内以 root 运行。会创建临时虚拟接口、策略路由和 nftables 规则，并在回环地址 127.0.0.29 的 53 端口运行模拟 DNS。需安装 iproute2、nftables 并支持 dummy、conntrack、NAT 和 mark。
 
 ```bash
-NETBOX_TEST_NETLINK=1 go test -count=1 -v ./internal/plane ./internal/netwatch ./internal/dnsguard
+NETBOX_TEST_NETLINK=1 go test -p 1 -count=1 -v ./internal/plane ./internal/netwatch ./internal/dnsguard ./internal/singbox
 ```
 
 验证线路时，对比 GET /api/v1/plane 的候选线路和各接口的实际发送包数。使用同一个 UDP socket 检查备用连接在主线恢复后是否保留，再用新 socket 验证新连接是否回到主线。已建立的 TCP 连接跨故障迁移不作保证。
+
+## 故障恢复回归
+
+在一次性虚拟机中安装 `wireguard-go`、`wg` 和 iproute2，确保 `/dev/net/tun` 可用。以下测试只终止自己创建的进程。
+
+```bash
+NETBOX_TEST_WIREGUARD=1 go test -count=1 -v ./internal/vpn -run TestWireGuardUserspaceRecovery
+```
+
+| 验收项 | 应检查的行为 |
+| --- | --- |
+| T15、T40、T46 | 将 SOCKS 与私有 DNS 部署在双线路共享网段，服务端只允许相应隧道源地址。依次切换主线、备线、主线，检查每次新建的代理连接和同一 UDP 套接字查询不同私有域名时的源地址。确认 sing-box 未重载。暂停代理后再查私有域名，停止 L3 后检查 eth0 无私有 DNS 出站。 |
+| T25 | 强制终止用户态进程，核对新 PID、UP 标志、地址、MTU、Peer 集合和独占网段可达性。运行期间分别删除地址、移除 Peer、关闭接口，检查每次自动修复。 |
+| T52、T53 | 保留优先级 1805 的外部规则，分别移除表 805 路由和规则、仅移除规则。检查两种场景均补回 805 且不影响 1805。 |
+| OBS-04 | 保留表和归属标记，清空 vpn_nat 链。检查下一轮恢复其内容，后续不重复重建。 |
