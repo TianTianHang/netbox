@@ -2,8 +2,10 @@ package singbox
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -90,6 +92,25 @@ func (g *InnerGuard) routeAddArgv(tableNum string) []string {
 	return []string{g.ipBin, "route", "add", "default", "dev", "nb-tun", "table", tableNum, "proto", "197"}
 }
 
+// Match the entire priority field. A lease such as 1805 must never
+// satisfy priority 805. Leave an unrelated rule at our priority alone.
+func innerRulePresent(rules, tableNum string) (bool, error) {
+	for _, line := range strings.Split(rules, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 || f[0] != tableNum+":" {
+			continue
+		}
+		if len(f) >= 7 && f[1] == "from" && f[2] == "all" && f[3] == "fwmark" && f[5] == "lookup" && f[6] == tableNum {
+			mark, err := strconv.ParseUint(f[4], 0, 32)
+			if err == nil && strconv.FormatUint(mark, 10) == tableNum {
+				return true, nil
+			}
+		}
+		return false, fmt.Errorf("unexpected rule at priority %s: %s", tableNum, line)
+	}
+	return false, nil
+}
+
 // Kick schedules a short high-frequency check window (e.g. right after SIGHUP) because
 // sing-box applies reload asynchronously.
 func (g *InnerGuard) Kick() {
@@ -114,23 +135,34 @@ func (g *InnerGuard) CheckOnce(ctx context.Context) (repaired bool, err error) {
 
 	tableNum := g.tableNum()
 
-	// Fast path: nftables interception table still present. Only policy route needs restoring.
+	// Policy rules and routes are separate kernel objects. Check both
+	// even when the TUN route has survived a reload.
 	if _, nftErr := run(ctx, g.nftBin, "list", "table", "inet", "netbox-in"); nftErr == nil {
+		rules, err := run(ctx, g.ipBin, "-4", "rule", "show")
+		if err != nil {
+			return false, fmt.Errorf("list policy rules: %w", err)
+		}
+		present, err := innerRulePresent(rules, tableNum)
+		if err != nil {
+			return false, err
+		}
 		out, rerr := run(ctx, g.ipBin, "route", "show", "table", tableNum)
-		if g.routePresent(out, rerr) {
-			return false, nil
+		if !g.routePresent(out, rerr) {
+			if out, err := run(ctx, g.routeAddArgv(tableNum)...); err != nil {
+				return false, fmt.Errorf("restore route in table %s: %w (%s)", tableNum, err, strings.TrimSpace(out))
+			}
+			repaired = true
 		}
-
-		// TUN may not be recreated yet; retry on the next tick. Non-disruptive and not
-		// rate-limited by the 4s full-restart backoff.
-		if _, rerr := run(ctx, g.routeAddArgv(tableNum)...); rerr != nil {
-			return false, nil
+		if !present {
+			if out, err := run(ctx, g.ipBin, "rule", "add", "priority", tableNum, "fwmark", tableNum, "table", tableNum, "protocol", "197"); err != nil {
+				return false, fmt.Errorf("restore rule %s: %w (%s)", tableNum, err, strings.TrimSpace(out))
+			}
+			repaired = true
 		}
-		if rules, err := run(ctx, g.ipBin, "rule", "show"); err == nil && !strings.Contains(rules, tableNum+":") {
-			_, _ = run(ctx, g.ipBin, "rule", "add", "priority", tableNum, "fwmark", tableNum, "table", tableNum, "protocol", "197")
+		if repaired {
+			log.Printf("singbox inner-guard: restored inner routing for table %s directly (no net-box-net restart)", tableNum)
 		}
-		log.Printf("singbox inner-guard: restored inner policy route in table %s directly (no net-box-net restart)", tableNum)
-		return true, nil
+		return repaired, nil
 	}
 
 	// Fallback: netbox-in nftables table itself is missing -> full net-box-net restart (4s rate-limited).

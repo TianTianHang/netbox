@@ -39,7 +39,7 @@ func TestInnerGuardRouteRepairDoesNotRestartNetboxNet(t *testing.T) {
 			return "", nil
 		case strings.Contains(s, "rule show"):
 			if missingRule {
-				return "0:\tfrom all lookup local\n32766:\tfrom all lookup main\n", nil
+				return "1805:\tfrom all fwmark 0x3f1 lookup 1805\n0:\tfrom all lookup local\n32766:\tfrom all lookup main\n", nil
 			}
 			return "805:\tfrom all fwmark 0x325 lookup 805\n", nil
 		case strings.Contains(s, "rule add priority 805 fwmark 805 table 805"):
@@ -66,6 +66,15 @@ func TestInnerGuardRouteRepairDoesNotRestartNetboxNet(t *testing.T) {
 	}
 	if restartCalls != 0 || routeReplaceCalls != 1 {
 		t.Fatalf("expected 0 restarts and 1 route add, got restarts=%d replaces=%d", restartCalls, routeReplaceCalls)
+	}
+
+	// Loss of just the rule must not trigger a route add or service restart.
+	missingRule = true
+	if repaired, err := g.CheckOnce(context.Background()); !repaired || err != nil || missingRule || routeReplaceCalls != 1 || restartCalls != 0 {
+		t.Fatalf("rule-only repair failed: repaired=%v err=%v", repaired, err)
+	}
+	if repaired, err := g.CheckOnce(context.Background()); repaired || err != nil {
+		t.Fatal("repair must be idempotent")
 	}
 
 	// Repeated consecutive route losses also repair immediately (no 4s restart backoff on direct route repair)
@@ -131,6 +140,8 @@ func TestInnerGuardTproxyChecksAndRepairsTable804(t *testing.T) {
 			return "active\n", nil
 		case strings.Contains(s, "list table inet netbox-in"):
 			return "table inet netbox-in {}", nil
+		case strings.Contains(s, "rule show"):
+			return "804:\tfrom all fwmark 0x324 lookup 804 proto 197\n", nil
 		case strings.Contains(s, "route show table 804"):
 			if missingRoute {
 				return "", nil
@@ -152,5 +163,30 @@ func TestInnerGuardTproxyChecksAndRepairsTable804(t *testing.T) {
 	missingRoute = true
 	if r, err := g.CheckOnce(context.Background()); !r || err != nil || !sawReplace804 {
 		t.Fatalf("tproxy missing local route must be repaired in table 804: r=%v err=%v", r, err)
+	}
+}
+
+func TestInnerGuardRuleConflictAndErrors(t *testing.T) {
+	for _, failure := range []string{"conflict", "rule show", "rule add"} {
+		t.Run(failure, func(t *testing.T) {
+			g := NewInnerGuard("systemctl", "ip", "nft", "tun")
+			g.runCmd = func(_ context.Context, argv ...string) (string, error) {
+				s := strings.Join(argv, " ")
+				switch {
+				case strings.Contains(s, failure):
+					return "", errors.New("failed")
+				case strings.Contains(s, "rule show") && failure == "conflict":
+					return "805: from all lookup 1200", nil
+				case strings.Contains(s, "route show"):
+					return "default dev nb-tun", nil
+				case strings.Contains(s, "add"):
+					t.Fatalf("unexpected mutation: %s", s)
+				}
+				return "", nil
+			}
+			if repaired, err := g.CheckOnce(context.Background()); repaired || err == nil {
+				t.Fatalf("false success: %v %v", repaired, err)
+			}
+		})
 	}
 }
