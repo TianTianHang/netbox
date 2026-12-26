@@ -36,7 +36,7 @@ func getFreePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-func newTestServer(t *testing.T, withBackends bool) (*httptest.Server, *int32) {
+func testDependencies(t *testing.T, withBackends bool) (Dependencies, *int32) {
 	t.Helper()
 	d := t.TempDir()
 	s := config.DefaultSettings()
@@ -93,10 +93,16 @@ func newTestServer(t *testing.T, withBackends bool) (*httptest.Server, *int32) {
 		}
 	}
 
+	return deps, &calls
+}
+
+func newTestServer(t *testing.T, withBackends bool) (*httptest.Server, *int32) {
+	t.Helper()
+	deps, calls := testDependencies(t, withBackends)
 	srv := NewServer(deps)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return ts, &calls
+	return ts, calls
 }
 
 func doReq(t *testing.T, method, url string, body []byte) (int, string, []byte) {

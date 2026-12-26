@@ -32,6 +32,16 @@
       devShells = forAllSystems (system:
         let pkgs = nixpkgs.legacyPackages.${system};
         in {
+          browser = pkgs.mkShell {
+            packages = [
+              pkgs.go
+              pkgs.chromium
+              (pkgs.python3.withPackages (p: [ p.playwright ]))
+            ];
+            FONTCONFIG_FILE = pkgs.makeFontsConf {
+              fontDirectories = [ pkgs.dejavu_fonts pkgs.noto-fonts-cjk-sans ];
+            };
+          };
           default = pkgs.mkShell {
             packages = with pkgs; [
               go
