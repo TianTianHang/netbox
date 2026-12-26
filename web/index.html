@@ -2,670 +2,967 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>net-box 控制台 · 透明代理与组网管理</title>
+<title>net-box 控制台</title>
 <style>
-  :root {
-    --bg: #f5f7fb;
-    --card: #ffffff;
-    --card-soft: #f8fafc;
-    --text: #0f172a;
-    --muted: #64748b;
-    --border: #e2e8f0;
-    --primary: #2563eb;
-    --primary-hover: #1d4ed8;
-    --primary-soft: #eff6ff;
-    --green: #15803d;
-    --green-bg: #dcfce7;
-    --amber: #b45309;
-    --amber-bg: #fef3c7;
-    --red: #b91c1c;
-    --red-bg: #fee2e2;
-    --blue: #1d4ed8;
-    --blue-bg: #dbeafe;
-    --gray: #475569;
-    --gray-bg: #f1f5f9;
-    --shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 4px 16px rgba(15, 23, 42, .04);
-    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0b1220;
-      --card: #111a2e;
-      --card-soft: #162138;
-      --text: #e2e8f0;
-      --muted: #94a3b8;
-      --border: #24324d;
-      --primary: #3b82f6;
-      --primary-hover: #2563eb;
-      --primary-soft: #172554;
-      --green: #4ade80;
-      --green-bg: rgba(34, 197, 94, .14);
-      --amber: #fbbf24;
-      --amber-bg: rgba(245, 158, 11, .15);
-      --red: #f87171;
-      --red-bg: rgba(239, 68, 68, .16);
-      --blue: #60a5fa;
-      --blue-bg: rgba(59, 130, 246, .18);
-      --gray: #cbd5e1;
-      --gray-bg: rgba(148, 163, 184, .14);
-      --shadow: 0 1px 2px rgba(0, 0, 0, .25);
-    }
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-    -webkit-font-smoothing: antialiased;
-  }
-  .wrap { max-width: 1280px; margin: 0 auto; padding: 20px 22px 44px; }
-  .topbar {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
-    padding: 16px 20px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow);
-    margin-bottom: 16px;
-  }
-  .brand { display: flex; align-items: center; gap: 13px; }
-  .logo {
-    width: 40px; height: 40px; border-radius: 11px; background: var(--primary); color: #fff;
-    display: flex; align-items: center; justify-content: center; flex: none;
-  }
-  h1 { font-size: 20px; margin: 0; letter-spacing: .2px; display: flex; align-items: center; gap: 9px; }
-  .subtitle { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
-  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  .pill {
-    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
-    font-size: 12px; font-weight: 600; line-height: 1.6; white-space: nowrap;
-  }
-  .pill-gray { background: var(--gray-bg); color: var(--gray); }
-  .pill-blue { background: var(--blue-bg); color: var(--blue); }
-  .pill-green { background: var(--green-bg); color: var(--green); }
-  .pill-amber { background: var(--amber-bg); color: var(--amber); }
-  .pill-red { background: var(--red-bg); color: var(--red); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
-  button, .btn {
-    appearance: none; border: 1px solid var(--border); background: var(--card); color: var(--text);
-    border-radius: 9px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none;
-    transition: background .15s, border-color .15s, opacity .15s;
-  }
-  button:hover, .btn:hover { border-color: var(--primary); color: var(--primary); }
-  button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
-  button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: #fff; }
-  button.danger { color: var(--red); }
-  button.danger:hover { border-color: var(--red); background: var(--red-bg); }
-  button.small { padding: 4px 10px; font-size: 12px; border-radius: 7px; }
-  button:disabled { opacity: .55; cursor: not-allowed; }
-  label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; user-select: none; }
-  select, input[type="number"] {
-    background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
-    padding: 8px 10px; font-size: 13px; outline: none; min-width: 0;
-  }
-  select:focus, input[type="number"]:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
-
-  .banner {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 11px 16px; border-radius: 11px; margin-bottom: 14px; font-size: 13px;
-    border: 1px solid; background: var(--red-bg); color: var(--red); border-color: transparent;
-  }
-  .banner.warn { background: var(--amber-bg); color: var(--amber); }
-  .card {
-    background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow);
-    padding: 18px 20px; margin-bottom: 16px;
-  }
-  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
-  .kpi { margin-bottom: 0; }
-  .kpi-label { color: var(--muted); font-size: 12.5px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
-  .kpi-main { font-size: 22px; font-weight: 700; margin: 8px 0 6px; display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-  .kpi-sub { font-size: 12px; color: var(--muted); line-height: 1.65; overflow-wrap: anywhere; }
-  #sb-cfg-path { font-size: 11px; overflow-wrap: anywhere; }
-  .mono { font-family: var(--mono); font-size: 12.5px; }
-  .hash-btn {
-    padding: 1px 7px; font-family: var(--mono); font-size: 12px; background: var(--card-soft); font-weight: 500;
-  }
-  .sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
-  h2 { font-size: 15.5px; margin: 0; display: flex; align-items: center; gap: 8px; }
-  h2 .count { font-size: 12px; color: var(--muted); font-weight: 500; }
-  .muted { color: var(--muted); }
-  .hint { font-size: 12px; color: var(--muted); margin-top: 10px; }
-
-  .vpn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 13px; }
-  .vpn-card { background: var(--card-soft); border: 1px solid var(--border); border-radius: 12px; padding: 14px 15px; }
-  .vpn-card.dim { opacity: .78; }
-  .vpn-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
-  .vpn-name { font-weight: 700; font-size: 14.5px; text-transform: capitalize; }
-  .kv { font-size: 12px; color: var(--muted); margin: 6px 0; display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: center; }
-  .detail { font-size: 12px; color: var(--muted); background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; margin-top: 8px; white-space: pre-wrap; word-break: break-word; max-height: 110px; overflow: auto; }
-
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip {
-    font-family: var(--mono); font-size: 11.5px; padding: 2px 8px; border-radius: 6px;
-    background: var(--card-soft); border: 1px solid var(--border); color: var(--text); word-break: break-all;
-  }
-  .chip.soft { font-family: inherit; background: var(--primary-soft); border-color: transparent; color: var(--primary); }
-
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-  th { font-size: 12px; color: var(--muted); font-weight: 600; background: var(--card-soft); white-space: nowrap; }
-  tr:last-child td { border-bottom: 0; }
-  tbody tr:hover { background: var(--card-soft); }
-  .table-scroll { overflow-x: auto; }
-  .empty { padding: 22px 12px; text-align: center; color: var(--muted); font-size: 13px; }
-
-  .grid-2 { display: grid; grid-template-columns: 1.15fr .85fr; gap: 16px; }
-  .sub-title { font-size: 12.5px; font-weight: 700; color: var(--muted); margin: 12px 0 7px; }
-  .sub-title:first-child { margin-top: 0; }
-
-  .fwd-form { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding-top: 13px; margin-top: 13px; border-top: 1px dashed var(--border); }
-  .fwd-form input[type="number"] { width: 195px; }
-  .arrow { color: var(--muted); }
-
-  .links { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 12px; color: var(--muted); }
-  .links a { color: var(--primary); text-decoration: none; font-family: var(--mono); }
-
-  #toasts { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: flex; flex-direction: column; gap: 8px; max-width: min(440px, calc(100vw - 40px)); }
-  .toast {
-    background: var(--card); color: var(--text); border: 1px solid var(--border); border-left: 4px solid var(--primary);
-    border-radius: 10px; padding: 11px 14px; box-shadow: 0 8px 28px rgba(0,0,0,.16); font-size: 13px; word-break: break-word;
-  }
-  .toast.ok { border-left-color: var(--green); }
-  .toast.err { border-left-color: var(--red); }
-
-  [hidden] { display: none !important; }
-  @media (max-width: 980px) {
-    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .grid-2 { grid-template-columns: 1fr; }
-  }
-  @media (max-width: 560px) {
-    .wrap { padding: 12px 12px 32px; }
-    .kpi-grid { grid-template-columns: 1fr; }
-    .fwd-form input[type="number"] { width: 100%; flex: 1 1 100%; }
-    .fwd-form select { flex: 1 1 100%; }
-    .fwd-form .arrow { display: none; }
-  }
+:root {
+  color-scheme:light;
+  --base:#f5f7f9; --paper:#fff; --fg:#192435; --sub:#647284; --line:#e3e8ec;
+  --soft:#f7f9fa; --hover:#f0f5f6; --brand:#007c64; --mint:#e5f7f0;
+  --positive:#099770; --neutral:#8c98a6; --amber:#a76508; --amber-bg:#fff4da;
+  --bad:#c23c49; --bad-bg:#fff0f0; --blue:#3261bd; --blue-bg:#eaf2ff;
+  --violet:#7755c8; --violet-bg:#f3eeff; --wire:#2ab591; --grid:#d6e1e2;
+  --shadow:0 2px 5px #18354b04,0 1px 2px #18354b04;
+  --mono:'SFMono-Regular',Consolas,'Liberation Mono',monospace;
+}
+:root[data-theme=dark] {
+  color-scheme:dark;
+  --base:#10161e; --paper:#19222e; --fg:#eef5fa; --sub:#a6b3c4; --line:#303d4d;
+  --soft:#1d2936; --hover:#253447; --brand:#58dfbb; --mint:#103e39; --positive:#41cca2;
+  --neutral:#8391a4; --amber:#f9c571; --amber-bg:#433521; --bad:#ff9a9e; --bad-bg:#49282f;
+  --blue:#92bfff; --blue-bg:#203b5c; --violet:#bda5ff; --violet-bg:#362e52;
+  --wire:#37bc9d; --grid:#31434b; --shadow:none;
+}
+* {box-sizing:border-box}
+body {margin:0;background:var(--base);color:var(--fg);font:14px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Arial,sans-serif;font-variant-numeric:tabular-nums}
+button,input,select {font:inherit;color:inherit}
+button,a,select {touch-action:manipulation}
+button,a {cursor:pointer;transition:color .15s,background .15s,border-color .15s}
+button {padding:0;background:none;border:0}
+button:disabled {cursor:not-allowed;opacity:.52}
+a {color:inherit;text-decoration:none}
+:focus-visible {outline:3px solid var(--wire);outline-offset:3px}
+h1,h2,h3,p {margin:0}
+h1 {font-size:26px;letter-spacing:-.6px;line-height:1.35}
+h2 {font-size:17px;line-height:1.4;letter-spacing:-.2px}
+h3 {font-size:14px}
+small,.small {font-size:12px}
+.muted,small {color:var(--sub)}
+code,.num {font:13px/1.5 var(--mono);overflow-wrap:anywhere}
+strong {font-weight:600}
+svg {display:block;flex:none}
+.i {width:18px;height:18px;stroke-width:1.8;stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.row,.btn,.link,.flag,.logo,.nav a,.icon,.signal,.head,.toolbar,.cell,.legend {display:flex;align-items:center;gap:8px}
+.between,.head,.toolbar {justify-content:space-between}
+.flex {flex:1;min-width:0}
+.wrap {flex-wrap:wrap}
+[hidden] {display:none!important}
+.shell {width:min(1240px,93%);margin:auto}
+header {background:var(--paper);border-bottom:1px solid var(--line)}
+header .shell {display:flex;align-items:center;min-height:70px;gap:clamp(28px,4vw,70px)}
+.logo {font-size:24px;letter-spacing:-1px;font-weight:750;gap:10px;white-space:nowrap}
+.logo svg {width:35px}
+.nav {display:flex;gap:clamp(15px,2.5vw,38px);align-self:stretch}
+.nav a {position:relative;color:var(--sub);font-weight:500;white-space:nowrap}
+.nav a[aria-current],.nav a:hover,.link:hover,.icon:hover {color:var(--brand)}
+.nav a[aria-current] {font-weight:650}
+.nav a[aria-current]:after {content:"";position:absolute;bottom:-1px;height:3px;background:var(--brand);border-radius:3px;width:100%}
+.utility {margin-left:auto;gap:8px}
+.signal {font-size:13px;color:var(--sub);padding-right:17px;border-right:1px solid var(--line);margin-right:6px;white-space:nowrap}
+.dot {display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--neutral);flex:none}
+.green,.ok .dot {background:var(--positive)}
+.ok {color:var(--brand);background:var(--mint)}
+.warn {color:var(--amber);background:var(--amber-bg)}
+.error {color:var(--bad);background:var(--bad-bg)}
+.error .dot,.warn .dot {background:currentColor}
+.icon {justify-content:center;width:34px;height:34px;color:var(--sub);border-radius:8px;flex:none}
+.icon:hover,.soft {background:var(--soft)}
+.icon .i {width:19px;height:19px}
+.toolbar {padding:30px 0 23px}
+.toolbar .row {gap:10px}
+.stamp {margin-right:8px;font-size:12px;color:var(--sub)}
+.btn,.split,.search,select,input {background:var(--paper);border:1px solid var(--line);border-radius:8px;min-height:38px}
+.btn,.split {font-size:13px;box-shadow:var(--shadow);white-space:nowrap}
+.btn {padding:0 15px;justify-content:center;font-weight:550}
+.btn:hover:not(:disabled),.split button:hover {background:var(--hover)}
+.btn .i,.split .i,.link .i,.search .i {width:16px;height:16px}
+.split {display:flex}
+.split button {padding:0 12px;border-radius:7px 0 0 7px}
+.split button+button {border-left:1px solid var(--line);border-radius:0 7px 7px 0;padding:0 9px}
+button.primary {background:#008568;color:white;border-color:#007c62}
+button.primary:hover:not(:disabled) {background:#006e56}
+button.danger {background:#bf3946;color:white;border-color:#bf3946}
+button.danger:hover:not(:disabled) {background:#a52c3a}
+.link {font-size:13px;color:var(--brand);gap:3px;white-space:nowrap;font-weight:500}
+.link:hover {text-decoration:underline}
+.menu {position:relative}
+.pop {position:absolute;top:calc(100% + 7px);right:0;z-index:4;background:var(--paper);border:1px solid var(--line);border-radius:11px;box-shadow:0 8px 28px #142f4920;padding:5px;min-width:144px}
+.pop button {width:100%;padding:9px;border-radius:6px;text-align:left;font-size:13px}
+.pop button:hover,.pop button[aria-checked=true] {background:var(--mint);color:var(--brand)}
+.dashboard {display:grid;grid-template-columns:minmax(0,1.87fr) minmax(340px,1fr);gap:20px}
+.panel {background:var(--paper);border:1px solid var(--line);border-radius:15px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
+.head {padding:20px 22px;min-height:65px;gap:12px}
+.head>div {min-width:0}
+.head h2 {display:flex;gap:9px;align-items:center}
+.count,.tag {font-size:12px;font-weight:500;color:var(--sub);border-radius:6px;background:var(--hover);padding:2px 7px}
+.tag {display:inline-block;font-family:var(--mono);font-weight:600;letter-spacing:.1px}
+.tcp {background:var(--blue-bg);color:var(--blue)}
+.udp {background:var(--violet-bg);color:var(--violet)}
+.flag {display:inline-flex;gap:6px;padding:3px 9px;border-radius:6px;font-size:12px;font-weight:500;white-space:nowrap}
+.flag .dot {width:6px;height:6px}
+.flag.idle {background:var(--hover);color:var(--sub)}
+.notice {padding:11px 16px;margin-bottom:16px;border-radius:9px;overflow-wrap:anywhere;font-size:13px}
+.legend {gap:14px;font-size:12px;color:var(--sub)}
+.legend span {display:flex;align-items:center;gap:6px}
+.map {display:flex;flex-direction:column}
+.topology {position:relative;flex:1;min-height:253px;background:radial-gradient(circle at 41% 46%,#03c8990e,transparent 46%),radial-gradient(var(--grid) .85px,transparent 1px) center/15px 15px;isolation:isolate}
+.topology:before {content:"";position:absolute;inset:0;background:linear-gradient(var(--paper),transparent 12%,transparent 87%,var(--paper));z-index:-2}
+.cables {position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+.cables path {fill:none;stroke:var(--neutral);stroke-width:1.65;stroke-dasharray:5 5;vector-effect:non-scaling-stroke}
+.cables .live {stroke:var(--wire);stroke-width:2;stroke-dasharray:none}
+.cables .flow {stroke:#aff6da;stroke-dasharray:5 77;stroke-width:2;animation:signal 4s linear infinite}
+@keyframes signal {to{stroke-dashoffset:-164}}
+.node {position:absolute;top:48%;transform:translate(-50%,-50%);text-align:center}
+.node>svg {width:100%;filter:drop-shadow(0 7px 5px #153f4b15)}
+.node.host {left:13%;width:15.5%}
+.node.box {left:42%;width:19%}
+.caption {position:absolute;width:max-content;left:50%;transform:translateX(-50%);top:calc(100% + 6px);font-weight:600;font-size:13px}
+.node.host .caption {top:calc(107% + 6px)}
+.node.box .caption {font-size:15px;letter-spacing:-.3px}
+.node:hover .caption {color:var(--brand)}
+.endpoint {position:absolute;display:flex;align-items:center;gap:13px;left:67%;width:28%;padding:10px 14px;border:1px solid var(--line);border-radius:11px;box-shadow:0 3px 7px #233e5110;background:var(--paper);text-align:left;transform:translateY(-50%);min-height:59px}
+.endpoint:hover {border-color:var(--wire);background:var(--soft)}
+.endpoint .dot,.signal .dot {box-shadow:0 0 0 4px var(--hover);width:8px;height:8px}
+.endpoint .dot.green,.signal .dot.green {box-shadow:0 0 0 4px var(--mint)}
+.endpoint strong,.endpoint small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.endpoint small {font:12px/1.5 var(--mono);margin-top:1px}
+.endpoint .state-text {font-family:inherit}
+.provider {width:30px;height:30px;flex:none}
+.provider .i {width:25px;height:25px;color:var(--brand)}
+.services {padding:0 22px 16px}
+.service {gap:12px;padding:13px 0;border-bottom:1px solid var(--line)}
+.service:first-child {padding-top:3px}
+.service strong {font-size:15px;display:block}
+.service small {overflow-wrap:anywhere}
+.service small {display:block;margin-top:2px}
+.tile {width:39px;height:39px;border-radius:11px;display:grid;place-items:center;flex:none}
+.tile .i {width:21px;height:21px}
+.facts {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:14px 20px;font-size:13px;margin:0}
+.facts dt {color:var(--sub)}
+.facts dd {text-align:right;margin:0;overflow-wrap:anywhere}
+.services .facts {padding-top:17px;gap:14px}
+.table {overflow:auto}
+table {border-collapse:collapse;width:100%;text-align:left;font-size:13px;white-space:nowrap}
+th,td {padding:0 16px;height:54px;border-bottom:1px solid var(--line)}
+th {height:38px;background:var(--soft);color:var(--sub);font-size:12px;font-weight:500;border-top:1px solid var(--line)}
+td:first-child,th:first-child {padding-left:22px}
+td:last-child,th:last-child {padding-right:22px}
+tbody tr:last-child td {border-bottom:0}
+tr[data-detail] {cursor:pointer}
+tbody tr[data-detail]:hover {background:var(--soft)}
+td .link {font-size:13px}
+td .provider,.cell .provider {width:19px;height:19px}
+td .provider .i {width:18px;height:18px}
+.end {text-align:right}
+.tiny {height:30px;min-height:30px;padding:0 10px;font-size:12px}
+.cell {gap:9px}
+.cell .i {width:16px;color:var(--sub)}
+.cell strong {font-weight:550}
+.cell span {overflow-wrap:anywhere}
+.cell .port {min-width:36px}
+.detail-btn {font-weight:500;text-align:left}
+.detail-btn:hover {color:var(--brand);text-decoration:underline}
+.panel-foot {padding:13px 22px;color:var(--sub);font-size:12px;border-top:1px solid var(--line)}
+.empty {min-height:175px;display:grid;place-content:center;justify-items:center;text-align:center;gap:10px;color:var(--sub);padding:25px}
+.empty svg {width:28px;height:28px;opacity:.65}
+.empty strong {font-size:15px;color:var(--fg)}
+.empty p {max-width:420px}
+.full {grid-column:1/-1}
+footer {padding:24px 2px 30px;font-size:12px;color:var(--sub)}
+footer button:hover {color:var(--brand)}
+footer .row {gap:18px}
+.tools {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+input,select {padding:8px 10px;font-size:13px}
+.search {padding:0 10px;color:var(--sub)}
+.search input {border:none;min-height:34px;padding:0;color:var(--fg);width:170px}
+.search:focus-within {outline:2px solid var(--wire)}
+.search input:focus {outline:none}
+.wide .chips {white-space:normal}
+.chips {display:flex;flex-wrap:wrap;gap:6px}
+.chips code {background:var(--hover);color:var(--fg);padding:4px 8px;border-radius:6px;font-size:12px}
+.block {padding:0 22px 22px}
+.block h3,.block p {margin:0 0 10px}
+.block .chips {margin-bottom:20px}
+.block .chips:last-child {margin:0}
+.stack {display:grid;gap:20px;grid-template-columns:100%}
+.vpns {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:16px}
+.vpns .facts {padding:5px 22px 20px}
+.vpns .head {align-items:flex-start;flex-wrap:wrap}
+.vpns h2 {overflow-wrap:anywhere;min-width:0}
+.vpns .panel {display:flex;flex-direction:column}
+.vpns .panel-foot {margin-top:auto}
+.vpns .panel-foot p {overflow-wrap:anywhere}
+button.remove {color:var(--bad)}
+dialog {width:min(490px,94%);padding:0;border-radius:16px;border:1px solid var(--line);background:var(--paper);color:var(--fg);box-shadow:0 20px 90px #07152836;max-height:90dvh}
+dialog::backdrop {background:#101d3166;backdrop-filter:blur(3px)}
+dialog .head {padding:17px 22px 13px}
+dialog h2 {overflow-wrap:anywhere;min-width:0}
+dialog .facts {padding:12px 0}
+dialog .block {padding-top:6px;overflow-wrap:anywhere}
+dialog .block h3 {margin-top:18px}
+dialog .foot {display:flex;gap:9px;justify-content:flex-end;padding:15px 22px;border-top:1px solid var(--line);background:var(--soft)}
+.dialog-fields {display:grid;gap:16px}
+.dialog-fields label {display:grid;gap:6px;font-weight:550}
+.dialog-fields select,.dialog-fields input {width:100%;min-width:0;font-size:15px;font-weight:400}
+.dialog-fields .cols {display:grid;grid-template-columns:1fr 1fr;gap:14px}
+dialog .notice {margin:8px 0 0}
+.tips {color:var(--sub);font-size:13px;line-height:1.8}
+#toast {position:fixed;z-index:10;bottom:28px;left:50%;transform:translateX(-50%);border-radius:10px;background:#182b35;color:white;padding:12px 18px;box-shadow:0 4px 24px #13263822;max-width:90%;width:max-content;overflow-wrap:anywhere}
+.api-list {display:grid;gap:5px;margin-top:12px}
+.api-list a {background:var(--soft);padding:9px 12px;border-radius:7px}
+.api-list a:hover {background:var(--mint);color:var(--brand)}
+.spin .i {animation:spin 1s linear infinite}
+@keyframes spin {to{transform:rotate(360deg)}}
+@media(max-width:1100px) {
+  .dashboard {grid-template-columns:minmax(0,1.65fr) minmax(310px,1fr);gap:15px}
+  .endpoint {left:65%;width:32%;gap:8px;padding:9px 11px}
+  .head {padding:17px}
+  .services {padding:0 17px 16px}
+  td,th {padding:0 9px}
+  td:first-child,th:first-child {padding-left:16px}
+  td:last-child,th:last-child {padding-right:16px}
+  .nav {gap:17px}
+  .nav a {gap:6px}
+  .head {flex-wrap:wrap}
+  .compact .cell {gap:5px}
+  .compact td,.compact th {padding:0 6px}
+  .compact th:first-child,.compact td:first-child {padding-left:15px}
+  .compact th:last-child,.compact td:last-child {padding-right:15px}
+  header .shell {gap:28px}
+}
+@media(max-width:920px) {
+  .dashboard {grid-template-columns:100%}
+  header .shell {flex-wrap:wrap;gap:0;min-height:0}
+  .logo {font-size:22px}
+  .nav {order:3;width:100%;gap:22px;overflow:auto;scrollbar-width:none}
+  .nav a {padding:11px 0}
+  .nav a[aria-current]:after {bottom:0}
+  .utility {height:56px}
+  .toolbar {padding:20px 0 17px}
+  .services {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .service,.service:first-child {padding:0 0 14px}
+  .services .facts {grid-column:1/-1;padding:0;gap:10px}
+  .panel {border-radius:12px}
+}
+@media(max-width:680px) {
+  .shell {width:calc(100% - 28px)}
+  .nav {gap:0;justify-content:space-between}
+  .nav a {font-size:13px}
+  .nav .i,.stamp {display:none}
+  .toolbar h1 {font-size:21px}
+  .toolbar .row {gap:7px}
+  .head {min-height:56px;flex-wrap:wrap;gap:10px;padding:14px}
+  h2 {font-size:16px}
+  .btn,.split {min-height:35px;font-size:12px}
+  .btn {padding:0 10px;gap:6px}
+  .split button {padding:0 8px}
+  .split button+button {padding:0 5px}
+  .topology {min-height:225px}
+  .node.host {left:12%;width:21%}
+  .node.box {left:39%;width:24%}
+  .endpoint {left:61%;width:37%;gap:6px;min-height:51px;padding:7px 8px}
+  .endpoint .provider {width:21px;height:21px}
+  .endpoint .provider .i {width:100%;height:100%}
+  .endpoint strong {font-size:12px}
+  .endpoint small {font-size:10px}
+  .endpoint .dot {width:6px;height:6px}
+  .caption,.node.box .caption {font-size:12px}
+  .services {display:block;padding:0 14px 16px}
+  .service,.service:first-child {padding:10px 0}
+  .service:first-child {padding-top:0}
+  .service .flex small {font-size:12px}
+  .services .facts {padding-top:12px}
+  .tools,.search {flex:1}
+  .tools {min-width:100%}
+  .tools .search input {min-width:60px;width:100%}
+  .menu .pop {right:-45px}
+  footer {gap:9px;flex-wrap:wrap}
+  footer .row {gap:12px}
+  .table.responsive {overflow:visible}
+  .responsive table,.responsive tbody {display:block}
+  .responsive thead {display:none}
+  .responsive tr {display:grid;grid-template-columns:minmax(0,1fr) auto;padding:13px 14px;gap:8px 12px;border-top:1px solid var(--line);align-items:center}
+  .responsive td,.responsive td:first-child,.responsive td:last-child {height:auto;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
+  .responsive td:nth-child(even) {justify-self:end;max-width:47vw}
+  .responsive td:first-child {font-weight:600}
+  .responsive td[data-label]:before {content:attr(data-label);display:inline-block;color:var(--sub);font-size:12px;margin-right:7px}
+  .responsive td[data-label] .cell {display:inline-flex}
+  .responsive td.wide {grid-column:1/-1;justify-self:start;max-width:100%}
+  .compact .cell {gap:6px}
+  .compact td,.compact th {padding:0 5px}
+  .compact td:first-child,.compact th:first-child {padding-left:13px}
+  .compact td:last-child,.compact th:last-child {padding-right:13px}
+  .compact td .num {font-size:12px}
+  .vpns .panel-foot {padding:12px 14px}
+  .vpns .facts {padding:5px 14px 16px}
+}
+@media(max-width:400px) {
+  .nav a {font-size:12px}
+  .utility {gap:3px}
+  .signal {padding-right:11px}
+  .toolbar h1 {font-size:19px}
+  .endpoint {left:60%;width:39%}
+  .toolbar>.row .auto-text {display:none}
+  .legend {flex-wrap:wrap}
+  .legend {gap:9px;font-size:11px}
+  .endpoint {gap:5px;padding:6px}
+  .endpoint .provider {width:17px;height:17px}
+}
+@media(prefers-reduced-motion:reduce) {* {animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header class="topbar">
-    <div class="brand">
-      <div class="logo" aria-hidden="true">
-        <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
-          <rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>
-          <path d="M10 6.5h4M6.5 10v4M17.5 10v4M10 17.5h4"/>
-        </svg>
-      </div>
-      <div>
-        <h1>net-box 控制台 <span class="pill pill-blue" id="ver-pill">…</span></h1>
-        <div class="subtitle">容器内透明代理 · 多虚拟组网（Tailscale / WireGuard / EasyTier）· 反向端口映射</div>
-      </div>
+<header>
+  <div class="shell">
+    <a class="logo" href="#home" aria-label="net-box 控制台首页">
+      <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <path d="M18 1 34 9.8 18 19 2 9.8Z" fill="#12bc8d"/>
+        <path d="m2 13.4 14.5 8.3v12.8L2 26.2Z" fill="#00a47e"/>
+        <path d="M34 13.4 19.5 21.7v12.8L34 26.2Z" fill="#006b58"/>
+        <path d="m2 18.4 14.5 8.3v3L2 21.4Z" fill="var(--paper)"/>
+        <path d="m34 18.4-14.5 8.3v3L34 21.4Z" fill="var(--paper)"/>
+      </svg>net-box
+    </a>
+    <nav class="nav" id="nav" aria-label="主导航"></nav>
+    <div class="row utility">
+      <span class="signal" id="connection" title="netboxd 管理接口" role="status"><i class="dot"></i>连接中</span>
+      <button class="icon" id="theme" aria-label="切换配色"></button>
+      <button class="icon" data-action="help" title="CLI 与 API" aria-label="CLI 与 API"></button>
     </div>
-    <div class="controls">
-      <span class="pill pill-gray" id="conn-pill"><span class="dot"></span><span id="conn-text">连接中…</span></span>
-      <label class="check"><input type="checkbox" id="auto-refresh" checked> 自动刷新 (3s)</label>
-      <button type="button" id="refresh-btn" title="立即拉取最新状态">刷新状态</button>
-      <button type="button" class="primary" id="reconcile-btn" title="重新扫描 Netlink 网卡与组网贡献，重渲染配置并 sing-box check 后平滑热重载">立即同步</button>
-    </div>
-  </header>
-
-  <div class="banner" id="conn-banner" hidden>
-    <span id="conn-banner-msg">无法连接 netboxd API，将在下一个周期自动重试。</span>
-    <span class="mono" id="conn-banner-err"></span>
   </div>
-
-  <div class="banner warn" id="sb-err-banner" hidden>
-    <span><strong>sing-box 配置应用异常：</strong><span id="sb-err-msg"></span></span>
-    <span class="mono" id="sb-err-time"></span>
+</header>
+<main class="shell">
+  <div class="toolbar">
+    <h1 id="title">网络概览</h1>
+    <div class="row">
+      <span id="stamp" class="stamp"></span>
+      <div class="menu">
+        <div class="split">
+          <button class="row" id="refresh" title="立即刷新" aria-label="立即刷新"></button>
+          <button id="frequency" aria-haspopup="true" aria-expanded="false" title="刷新间隔" aria-label="设置刷新间隔"></button>
+        </div>
+        <div class="pop" id="intervals" role="menu" aria-label="刷新间隔" hidden></div>
+      </div>
+      <button class="btn primary" id="sync" data-write disabled>同步配置</button>
+    </div>
   </div>
-
-  <!-- KPI 总览 -->
-  <section class="kpi-grid" aria-label="运行总览">
-    <div class="card kpi">
-      <div class="kpi-label"><span>sing-box 内核</span><span id="sb-badge"></span></div>
-      <div class="kpi-main" id="sb-main">—</div>
-      <div class="kpi-sub" id="sb-sub">—</div>
-    </div>
-    <div class="card kpi">
-      <div class="kpi-label"><span>配置与平滑热重载</span><span class="pill pill-gray" id="sb-ok-pill">—</span></div>
-      <div class="kpi-main" id="sb-reloads">—</div>
-      <div class="kpi-sub">
-        <div>配置 SHA256：<button type="button" class="hash-btn" id="hash-btn" title="点击复制完整配置哈希">—</button></div>
-        <div class="mono" id="sb-cfg-path" style="margin-top:3px">—</div>
-      </div>
-    </div>
-    <div class="card kpi">
-      <div class="kpi-label"><span>netboxd 服务</span><span class="pill pill-gray" id="uptime-pill">运行中</span></div>
-      <div class="kpi-main" id="uptime-main" style="font-size:19px">—</div>
-      <div class="kpi-sub" id="dir-sub">—</div>
-    </div>
-    <div class="card kpi">
-      <div class="kpi-label"><span>分流与组网规模</span><span class="pill pill-gray">实时</span></div>
-      <div class="kpi-main" id="scale-main">—</div>
-      <div class="kpi-sub" id="scale-sub">—</div>
-    </div>
-  </section>
-
-  <!-- VPN 状态 -->
-  <section class="card" aria-labelledby="vpn-h">
-    <div class="sec-head">
-      <h2 id="vpn-h">组网适配器状态 <span class="count" id="vpn-count"></span></h2>
-      <span class="muted" style="font-size:12px">仅报告 netboxd 视角；宿主引流开关请用 <code class="mono">net-box status</code> 查看</span>
-    </div>
-    <p class="hint">仅保护 IPv4。暂停 VPN 会解除该线路独占的动态网段保护。显式保护仍然生效。</p>
-    <div class="vpn-grid" id="vpn-grid"><div class="empty">正在加载组网状态…</div></div>
-    <h3>IPv4 路由与主备状态</h3>
-    <div class="hint" id="route-alert"></div>
-    <div class="table-wrap"><table><thead><tr><th>目的网段</th><th>新连接出口</th><th>按优先级排序的线路</th></tr></thead><tbody id="routes"></tbody></table></div>
-  </section>
-
-  <!-- 反向端口映射 -->
-  <section class="card" aria-labelledby="fwd-h">
-    <div class="sec-head">
-      <h2 id="fwd-h">反向端口映射 <span class="count" id="fwd-count"></span></h2>
-      <span class="muted" style="font-size:12px">将容器组网接口上的监听端口转发回宿主机 hostAddress</span>
-    </div>
-    <div class="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>协议</th><th>容器监听端口</th><th>转发目标</th><th>来源</th><th>活跃连接</th><th>累计连接</th><th>状态</th><th>操作</th>
-          </tr>
-        </thead>
-        <tbody id="fwd-tbody"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
-      </table>
-    </div>
-    <form class="fwd-form" id="fwd-form">
-      <select name="protocol" id="fwd-proto" aria-label="协议">
-        <option value="tcp">TCP</option>
-        <option value="udp">UDP</option>
-      </select>
-      <input type="number" id="fwd-lp" min="1" max="65535" required placeholder="容器监听端口（如 2222）" aria-label="容器监听端口">
-      <span class="arrow">→</span>
-      <input type="number" id="fwd-hp" min="1" max="65535" required placeholder="宿主目标端口（如 22）" aria-label="宿主目标端口">
-      <button type="submit" class="primary" id="fwd-submit">添加动态映射</button>
-    </form>
-    <div class="hint">提示：动态映射持久化在 dataDir 下的 <code class="mono">reverse-forwards.json</code>（权限 0600），netboxd 重启后自动恢复。NixOS 声明式映射（来源 <code class="mono">nixos</code>）受保护不可在此删除；保留端口（代理/DNS/管理端口）禁止占用。<code class="mono">net-box off</code> 不影响反向映射。</div>
-  </section>
-
-  <!-- 分流与接口 -->
-  <div class="grid-2">
-    <section class="card" aria-labelledby="div-h">
-      <div class="sec-head">
-        <h2 id="div-h">直连网段与私有域名</h2>
-        <span class="muted" style="font-size:12px">自动排除默认路由 0.0.0.0/0 与 FakeIP 重叠段</span>
-      </div>
-      <div class="sub-title">sing-box 生效的 direct CIDR（ip_cidr 规则）</div>
-      <div class="chips" id="direct-cidrs"></div>
-      <div class="sub-title">私有域名（走 private DNS，不分配 FakeIP，并 direct 路由）</div>
-      <div class="chips" id="private-domains"></div>
-      <div class="sub-title">Netlink 汇总 CIDR（接口子网 + 学习路由）</div>
-      <div class="chips" id="net-cidrs"></div>
-    </section>
-
-    <section class="card" aria-labelledby="if-h">
-      <div class="sec-head">
-        <h2 id="if-h">Netlink 探测接口 <span class="count" id="if-count"></span></h2>
-        <span class="muted mono" id="net-updated" style="font-size:11px"></span>
-      </div>
-      <div class="table-scroll">
-        <table>
-          <thead><tr><th>接口</th><th>状态</th><th>地址 / 网段</th><th>路由表</th></tr></thead>
-          <tbody id="if-tbody"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
-        </table>
-      </div>
-    </section>
-  </div>
-
-  <footer class="links card" style="padding:12px 18px">
-    <span>API：</span>
-    <a href="/healthz" target="_blank" rel="noopener">/healthz</a>
-    <a href="/api/v1/status" target="_blank" rel="noopener">/api/v1/status</a>
-    <a href="/api/v1/networks" target="_blank" rel="noopener">/api/v1/networks</a>
-    <a href="/api/v1/vpn" target="_blank" rel="noopener">/api/v1/vpn</a>
-    <a href="/api/v1/forwards" target="_blank" rel="noopener">/api/v1/forwards</a>
-    <span style="margin-left:auto">CLI：<code class="mono">net-box on | off | status | reload | ui</code></span>
+  <div id="alerts" role="alert"></div>
+  <div id="view"><div class="panel empty">正在读取 netboxd 状态…</div></div>
+  <footer class="row between">
+    <span id="version">net-box 控制台</span>
+    <div class="row"><a href="/healthz" target="_blank" rel="noopener">健康检查 ↗</a><button data-action="help">CLI 与 API</button></div>
   </footer>
-</div>
-
-<div id="toasts" aria-live="polite"></div>
-
+</main>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<div id="toast" role="status" hidden></div>
+<template id="devices">
+  <button class="node host" data-action="host" title="查看宿主机管理命令">
+    <svg viewBox="0 0 124 105" aria-hidden="true">
+      <defs>
+        <linearGradient id="screen" x2=".8" y2="1"><stop stop-color="#34485e"/><stop offset="1" stop-color="#182637"/></linearGradient>
+        <linearGradient id="alum" x2="1" y2=".3"><stop stop-color="#dce8f0"/><stop offset="1" stop-color="#9aaec1"/></linearGradient>
+      </defs>
+      <path d="M4 83 44 61 119 77 79 103Z" fill="#183344" opacity=".12"/>
+      <path d="M5 77 44 55 119 76 119 80 79 103 5 81Z" fill="#89a1b5"/>
+      <path d="M5 77 44 55 119 76 79 99Z" fill="url(#alum)"/>
+      <path d="M5 77 79 99v4L5 81Z" fill="#c4d1df"/>
+      <path d="M14 76 43 60 107 77 78 93Z" fill="#6b8299"/>
+      <path d="m21 73 63 17M28 69l63 17M35 65l63 17M25 79l29-16m-17 19 29-16M49 85l29-16M61 88l29-16M73 91l29-16" stroke="#c6d4de" stroke-width="1.3"/>
+      <path d="M42 54 35 6q0-4 5-5l71 19q4 1 5 6l5 46q0 3-3 4Z" fill="#94a9bc"/>
+      <path d="M42 55 35 7q-1-5 4-4l70 19q4 1 4 5l6 49Z" fill="#1c293b"/>
+      <path d="M46 52 40 9l68 18 6 43Z" fill="url(#screen)"/>
+      <path d="m55 27 9 10-7 5m13 3 12 3" fill="none" stroke="#65f3c1" stroke-linecap="round" stroke-width="3.4"/>
+    </svg>
+    <span class="caption">宿主机</span>
+  </button>
+  <button class="node box" data-action="service" title="查看 net-box 服务详情">
+    <svg viewBox="0 0 156 122" aria-hidden="true">
+      <defs>
+        <linearGradient id="silver" x1="0" x2=".8" y1="0" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="#c9d9e1"/></linearGradient>
+        <linearGradient id="front"><stop stop-color="#d4dee8"/><stop offset=".46" stop-color="#f7fbff"/><stop offset="1" stop-color="#e3edf3"/></linearGradient>
+        <linearGradient id="edge"><stop stop-color="#8ea3b7"/><stop offset="1" stop-color="#bccfda"/></linearGradient>
+        <linearGradient id="jade" x2=".9" y2=".7"><stop stop-color="#61ebc6"/><stop offset=".5" stop-color="#21c59c"/><stop offset="1" stop-color="#00a47f"/></linearGradient>
+        <linearGradient id="deep"><stop stop-color="#05b28b"/><stop offset="1" stop-color="#008268"/></linearGradient>
+        <g id="slab">
+          <path d="M9 34v13q0 4 6 7l54 25q8 4 17 0l55-25q6-3 6-7V34Z" fill="url(#front)" stroke="#acbecb" stroke-width=".9"/>
+          <path d="M78 81q4 0 8-2l55-25q6-3 6-7V34L78 64Z" fill="url(#edge)"/>
+          <path d="M14 29 70 4q8-4 16 0l56 25q10 5 0 10L86 65q-8 4-16 0L14 39Q4 34 14 29Z" fill="url(#silver)" stroke="#b9ccd8"/>
+          <path d="m22 49 21 10" stroke="#526c81" stroke-linecap="round" stroke-width="3"/>
+          <path d="m55 64 1 .5m6 2.5 1 .5" stroke="#00ab79" stroke-linecap="round" stroke-width="3.5"/>
+          <path d="M109 59v6m5-8v6m5-8v6m5-8v6m5-9v6" stroke="#7490a7" stroke-width="2.5" stroke-linecap="round"/>
+        </g>
+      </defs>
+      <path d="m6 85 72-31 72 31-72 36Z" fill="#2c6666" opacity=".12"/>
+      <use href="#slab" y="36"/><use href="#slab" y="18"/>
+      <path d="M9 34v12q0 5 6 8l54 25q9 4 17 0l55-25q6-3 6-8V34Z" fill="url(#deep)"/>
+      <path d="M78 81q4 0 8-2l55-25q6-3 6-8V34L78 64Z" fill="#02765e"/>
+      <path d="M14 29 70 4q8-4 16 0l56 25q10 5 0 10L86 65q-8 4-16 0L14 39Q4 34 14 29Z" fill="url(#jade)" stroke="#51daba" stroke-width="1.3"/>
+      <path d="M54 32 78 21 102 32 78 43ZM54 39l24 11 24-11" fill="none" stroke="#f3fffc" stroke-linejoin="round" stroke-width="3.5"/>
+      <path d="m22 49 21 10m12 5 1 .5m6 2.5 1 .5" stroke="#bcffda" stroke-linecap="round" stroke-width="3"/>
+    </svg>
+    <span class="caption">net-box</span>
+  </button>
+</template>
 <script>
-(function () {
-  "use strict";
-  var $ = function (id) { return document.getElementById(id); };
-  var state = { loading: false, busy: false, lastHash: "", lastStatus: null, timer: null };
-
-  function esc(v) {
-    return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-    });
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
+  ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+const list = value => Array.isArray(value) ? value : [];
+const icons = {
+  home:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  vpn:'M12 2 3.5 5.5V11q0 7 8.5 11 8.5-4 8.5-11V5.5ZM8.5 11.5l2.5 2.6 4.8-5',
+  routes:'M6 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 0v8m0 6a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 13h7a5 5 0 0 0 5-5m0 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+  ports:'M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4',
+  net:'M8 3h8v6H8zM3 15h6v6H3zM15 15h6v6h-6zM12 9v3m-6 3v-3h12v3',
+  moon:'M20.8 14.3A9.1 9.1 0 0 1 9.7 3.2 9.1 9.1 0 1 0 20.8 14.3Z',
+  sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4',
+  help:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9 9a3 3 0 1 1 5 2.2c-1.4 1-2 1.2-2 2.8m0 3h.01',
+  refresh:'M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5',
+  sync:'M12 15V3m-4 4 4-4 4 4M4 13v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5',
+  down:'m6 9 6 6 6-6',right:'m9 6 6 6-6 6',arrow:'M3 12h17m-5-5 5 5-5 5',
+  plus:'M12 4v16M4 12h16',close:'m6 6 12 12M6 18 18 6',
+  cube:'M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
+  cpu:'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6',
+  copy:'M9 9h12v12H9zM5 15H3V3h12v2', check:'m4 12 5 5L20 6',
+  edit:'m4 16 13-13 4 4L8 20l-5 1Zm10-10 4 4',trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  pulse:'M2 12h5l3-8 4 16 3-8h5',clock:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 6v6l4 2',
+  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3'
+};
+const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[name]}"/></svg>`;
+const brands = new Map([['wireguard','WireGuard'],['tailscale','Tailscale'],['easytier','EasyTier']]);
+const vpnName = name => esc(brands.get(name) || name || '未命名');
+function provider(name) {
+  let graphic;
+  switch(name) {
+    case 'tailscale':
+      graphic = Array.from({length:9},(_,i)=>`<circle cx="${5+i%3*10}" cy="${5+Math.floor(i/3)*10}" r="3.9" fill="currentColor" opacity="${[3,4,5,7].includes(i)?1:.28}"/>`).join('');
+      break;
+    case 'wireguard':
+      graphic = '<circle cx="15" cy="15" r="14.5" fill="#ac2035"/><path fill="#fff" d="M21 24C6 28 1 9 13 7l3-3 1 3 6 1-3 2 4 1-7 1-3-2C7 9 8 23 18 21c4-1 2-5-2-4s-5-3-3-5c0 3 4 2 6 2 9 1 8 9 2 10Z"/>';
+      break;
+    case 'easytier':
+      graphic = '<path d="M15 2 28 9v12l-13 7L2 21V9Z" fill="#347cf5"/><path d="M8 11 15 7l7 4-7 4-7-4v8l7 4 7-4m-7-4v8" stroke="white" stroke-width="1.9" fill="none" stroke-linejoin="round"/>';
+      break;
+    default: return `<span class="provider">${icon('vpn')}</span>`;
   }
-  function list(v) { return Array.isArray(v) ? v : []; }
-
-  function fmtUptime(sec) {
-    sec = Math.max(0, Math.floor(Number(sec) || 0));
-    var d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600),
-        m = Math.floor((sec % 3600) / 60), s = sec % 60;
-    if (d > 0) return d + " 天 " + h + " 小时";
-    if (h > 0) return h + " 小时 " + m + " 分";
-    if (m > 0) return m + " 分 " + s + " 秒";
-    return s + " 秒";
+  return `<svg class="provider" aria-hidden="true" viewBox="0 0 30 30">${graphic}</svg>`;
+}
+const pages = {home:'网络概览', vpn:'VPN 线路', routes:'IPv4 路由', ports:'端口映射', net:'网络接口'};
+const readPref = key => { try { return localStorage.getItem('net-box.'+key); } catch { return null; } };
+function savePref(key,value) { try { localStorage.setItem('net-box.'+key,value); } catch {} }
+const intervals = [3,10,30,0];
+let rate = Number(readPref('rate') ?? 3);
+if (!intervals.includes(rate)) rate = 3;
+let page, statusData, health, offline = true, lastUpdate, loading = false, busy = false;
+let query = '', filter = '', timer, toastTimer, readController;
+const modal = $('dialog');
+function theme(value) {
+  document.documentElement.dataset.theme = value;
+  $('theme').innerHTML = icon(value === 'dark' ? 'sun' : 'moon');
+  $('theme').title = value === 'dark' ? '浅色模式' : '深色模式';
+}
+theme(readPref('theme') || (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+$('theme').onclick = () => {
+  const next = document.documentElement.dataset.theme === 'dark'?'light':'dark';
+  theme(next);
+  savePref('theme',next);
+};
+$('nav').innerHTML = Object.entries(pages).map(([key,label]) =>
+  `<a href="#${key}">${icon(key)}${key==='home'?'概览':label}</a>`).join('');
+document.querySelector('[data-action=help]').innerHTML = icon('help');
+$('frequency').innerHTML = icon('down');
+$('sync').innerHTML = icon('sync')+'同步配置';
+const count = n => `<span class="count">${n}</span>`;
+const dot = (color='') => `<i class="dot ${color}"></i>`;
+const flag = (label,kind='idle') => `<span class="flag ${kind}">${dot()}${esc(label)}</span>`;
+const chips = items => `<div class="chips">${list(items).map(v=>`<code>${esc(v)}</code>`).join('')||'<span class="muted">暂无</span>'}</div>`;
+const facts = rows => `<dl class="facts">${rows.map(([key,value])=>`<dt>${key}</dt><dd>${value}</dd>`).join('')}</dl>`;
+const more = (key,label='查看全部') => `<a class="link" href="#${key}">${label}${icon('right')}</a>`;
+const detail = (key,text) => `<button class="link" data-action="${key}">${text}${icon('right')}</button>`;
+const empty = (name,title,body='') => `<div class="empty">${icon(name)}<strong>${title}</strong>${body}</div>`;
+const table = (headers,rows,style='responsive') => `<div class="table ${style}"><table>
+  <thead><tr>${headers.map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+const num = v => `<span class="num">${esc(v)}</span>`;
+const formatTime = v => !v || String(v).startsWith('0001') || isNaN(Date.parse(v)) ? '—' : new Date(v).toLocaleString('zh-CN',{hour12:false});
+function uptime(value) {
+  const sec = Math.max(0,Math.floor(value || 0));
+  const parts = [Math.floor(sec/86400),Math.floor(sec/3600)%24,Math.floor(sec/60)%60,sec%60];
+  return parts.map((v,i)=>v+' '+['天','小时','分','秒'][i]).slice(parts.findIndex(v=>v>0)).slice(0,3).join(' ');
+}
+const vpns = () => list(statusData?.vpn);
+const routes = () => list(statusData?.plane?.routes);
+const forwards = () => list(statusData?.reverse_forwards);
+const interfaces = () => list(statusData?.networks?.interfaces);
+const running = v => v.state==='running';
+const chosen = r => list(r.paths).find(p=>p.healthy);
+const providerCell = name => `<span class="cell">${provider(name)}<strong>${vpnName(name)}</strong></span>`;
+function state(v) {
+  if (v.enabled && !v.desired) return ['已暂停','idle'];
+  switch (v.state) {
+    case 'running': return ['运行中','ok'];
+    case 'starting': return ['启动中','warn'];
+    case 'configured': return ['已配置','idle'];
+    case 'stopped': return ['已停止',v.desired?'error':'idle'];
+    case 'disabled': return ['未启用','idle'];
+    case 'degraded': return ['降级','warn'];
+    default: return [v.state||'未知','idle'];
   }
-  function fmtTime(ts) {
-    if (!ts || typeof ts !== "string" || ts.indexOf("0001-01-01") === 0) return "—";
-    var d = new Date(ts);
-    return isNaN(d.getTime()) ? ts : d.toLocaleString();
+}
+function topology() {
+  // The diagram represents reported adapter states, not measured throughput.
+  const all = vpns().map((v,i)=>({v,i})).sort((a,b)=>Number(b.v.enabled)-Number(a.v.enabled));
+  const shown = all.length>3 ? all.slice(0,2).concat(null) : all;
+  const visible = !offline;
+  function cable(d,live) {
+    return `<path d="${d}" class="${live?'live':''}"/>`+(live?`<path d="${d}" class="flow"/>`:'');
   }
-
-  function toast(msg, kind) {
-    var box = document.createElement("div");
-    box.className = "toast " + (kind || "ok");
-    box.textContent = msg;
-    $("toasts").appendChild(box);
-    setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, kind === "err" ? 7500 : 4200);
-  }
-
-  function api(path, opts) {
-    opts = opts || {};
-    return fetch(path, {
-      method: opts.method || "GET",
-      headers: { "Content-Type": "application/json", "X-Net-Box": "1" },
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-      cache: "no-store",
-      signal: opts.signal
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) {
-        if (!r.ok || j.ok === false && opts.allowNotOK !== true) {
-          throw new Error(j.error || ("HTTP " + r.status));
-        }
-        return j;
-      });
-    });
-  }
-
-  function stateBadge(st) {
-    var map = {
-      running: ["pill-green", "运行中"],
-      starting: ["pill-blue", "启动中"],
-      degraded: ["pill-amber", "降级/待认证"],
-      stopped: ["pill-gray", "已停止"],
-      disabled: ["pill-gray", "未启用"],
-      configured: ["pill-blue", "已配置"]
-    };
-    var m = map[st] || ["pill-gray", st || "未知"];
-    return '<span class="pill ' + m[0] + '">' + esc(m[1]) + "</span>";
-  }
-
-  function chips(arr, soft) {
-    var items = list(arr);
-    if (!items.length) return '<span class="muted" style="font-size:12px">(暂无)</span>';
-    return items.map(function (x) {
-      return '<span class="chip' + (soft ? " soft" : "") + '">' + esc(x) + "</span>";
-    }).join("");
-  }
-
-  function render(st, hz) {
-    state.lastStatus = st;
-    $("ver-pill").textContent = "v" + (st.version || (hz && hz.version) || "?");
-
-    var sb = st.sing_box || {};
-    $("sb-badge").innerHTML = sb.running
-      ? '<span class="pill pill-green">运行中</span>'
-      : '<span class="pill pill-red">未运行</span>';
-    $("sb-main").innerHTML = sb.running
-      ? 'PID <span class="mono">' + esc(sb.main_pid || 0) + "</span>"
-      : '<span style="color:var(--red)">sing-box 未运行</span>';
-    var portTxt = hz && hz.proxy_port ? "代理端口 " + hz.proxy_port : "";
-    $("sb-sub").textContent = "应用 " + (sb.apply_count || 0) + " 次 · " + portTxt + " · 最近应用 " + fmtTime(sb.last_applied_at);
-
-    $("sb-ok-pill").className = "pill " + (sb.last_apply_ok ? "pill-green" : "pill-amber");
-    $("sb-ok-pill").textContent = sb.last_apply_ok ? "最近应用成功" : "最近应用失败/未应用";
-    $("sb-reloads").textContent = (sb.reload_count || 0) + " 次 SIGHUP";
-    state.lastHash = sb.config_hash || "";
-    $("hash-btn").textContent = state.lastHash ? state.lastHash.slice(0, 12) + "…" : "—";
-    $("sb-cfg-path").textContent = sb.config_path || "—";
-
-    var err = sb.last_error || "";
-    $("sb-err-banner").hidden = !err && sb.last_apply_ok !== false;
-    if (!$("sb-err-banner").hidden) {
-      $("sb-err-msg").textContent = err || "上一次渲染/校验未成功（已保留上一份可运行配置）";
-      $("sb-err-time").textContent = fmtTime(sb.last_attempt_at);
-    }
-
-    $("uptime-main").textContent = fmtUptime(st.uptime_sec);
-    $("dir-sub").innerHTML = (hz && hz.data_dir ? '数据目录 <span class="mono">' + esc(hz.data_dir) + "</span><br>" : "") +
-      '版本 <span class="mono">' + esc(st.version || "-") + "</span>";
-
-    var ifs = list(st.networks && st.networks.interfaces);
-    var dc = list(sb.direct_cidrs), pd = list(sb.private_domains);
-    $("scale-main").innerHTML = esc(dc.length) + " <span class='muted' style='font-size:13px;font-weight:500'>直连网段</span> · " +
-      esc(pd.length) + " <span class='muted' style='font-size:13px;font-weight:500'>私有域</span>";
-    $("scale-sub").textContent = "探测接口 " + ifs.length + " 个 · 汇总路由网段 " + list(st.networks && st.networks.cidrs).length + " 条";
-
-    // VPN cards
-    var vpns = list(st.vpn);
-    $("vpn-count").textContent = "(" + vpns.length + ")";
-    if (!vpns.length) {
-      $("vpn-grid").innerHTML = '<div class="empty">当前没有返回组网适配器状态</div>';
-    } else {
-      $("vpn-grid").innerHTML = vpns.map(function (v) {
-        var name = v.name || "unknown";
-        return '<div class="vpn-card' + (v.enabled ? "" : " dim") + '">' +
-          '<div class="vpn-head"><span class="vpn-name">' + esc(name) + "</span>" + stateBadge(v.state) + "</div>" +
-          '<div class="kv"><span>PID: <code class="mono">' + (v.pid ? esc(v.pid) : "—") + "</code></span>" +
-          "<span>期望状态 " + (v.desired ? "开启" : "关闭") + "</span></div>" +
-          '<div class="kv"><span>接口:</span><div class="chips">' + chips(v.interfaces) + "</div></div>" +
-          '<div class="kv"><span>CIDR:</span><div class="chips">' + chips(v.cidrs) + "</div></div>" +
-          (v.managed ? '<button type="button" data-vpn="' + esc(name) + '" data-next="' + (!v.desired) + '">' + (v.desired ? "暂停线路" : "恢复线路") + "</button>" : "") +
-          (v.detail ? '<div class="detail">' + esc(v.detail) + "</div>" : "") +
-          "</div>";
-      }).join("");
-    }
-
-    var plane = st.plane || {};
-    $("route-alert").textContent = plane.error ? "路由状态不可用，下面显示上次结果。" + plane.error : "";
-    $("routes").innerHTML = list(plane.routes).map(function (route) {
-      var paths = list(route.paths);
-      var chosen = paths.find(function (p) { return p.healthy; });
-      return "<tr><td>" + esc(route.cidr) + "</td><td>" + (chosen ? esc(chosen.name) : "阻断") +
-        "</td><td>" + paths.map(function (p) { return esc(p.name) + (p.healthy ? " 可用" : " 故障"); }).join(" · ") + "</td></tr>";
-    }).join("") || '<tr><td colspan="3">当前没有接管的 VPN 网段</td></tr>';
-
-    // Forwards table
-    var fws = list(st.reverse_forwards);
-    $("fwd-count").textContent = "(" + fws.length + ")";
-    if (!fws.length) {
-      $("fwd-tbody").innerHTML = '<tr><td colspan="8" class="empty">暂无反向映射，可在下方添加或配置 services.net-box.reverseForwards</td></tr>';
-    } else {
-      $("fwd-tbody").innerHTML = fws.map(function (f) {
-        var proto = String(f.protocol || "").toUpperCase();
-        var srcNix = f.source === "nixos";
-        var actBtn = srcNix
-          ? '<span class="muted" style="font-size:12px" title="声明式映射由 NixOS 配置管理">NixOS 托管</span>'
-          : '<button type="button" class="small danger fwd-del" data-proto="' + esc(String(f.protocol || "").toLowerCase()) +
-            '" data-port="' + esc(f.listen_port) + '">删除</button>';
-        return "<tr>" +
-          '<td><span class="pill ' + (proto === "UDP" ? "pill-blue" : "pill-gray") + '">' + esc(proto) + "</span></td>" +
-          '<td class="mono">' + esc(f.listen_port) + "</td>" +
-          '<td>宿主 :<span class="mono">' + esc(f.host_port) + "</span></td>" +
-          '<td>' + (srcNix ? '<span class="pill pill-blue">声明式</span>' : '<span class="pill pill-green">API 动态</span>') + "</td>" +
-          '<td class="mono">' + esc(f.active || 0) + "</td>" +
-          '<td class="mono">' + esc(f.total || 0) + "</td>" +
-          "<td>" + (f.error ? '<span class="pill pill-red" title="' + esc(f.error) + '">异常</span>' : '<span class="pill pill-green">正常</span>') + "</td>" +
-          "<td>" + actBtn + "</td></tr>";
-      }).join("");
-    }
-
-    $("direct-cidrs").innerHTML = chips(dc);
-    $("private-domains").innerHTML = chips(pd, true);
-    $("net-cidrs").innerHTML = chips(st.networks && st.networks.cidrs);
-
-    $("if-count").textContent = "(" + ifs.length + ")";
-    $("net-updated").textContent = st.networks && st.networks.updated_at ? ("更新 " + fmtTime(st.networks.updated_at)) : "";
-    if (!ifs.length) {
-      $("if-tbody").innerHTML = '<tr><td colspan="4" class="empty">未探测到匹配的组网接口</td></tr>';
-    } else {
-      $("if-tbody").innerHTML = ifs.map(function (it) {
-        var addrs = list(it.cidrs && it.cidrs.length ? it.cidrs : it.addrs);
-        return "<tr>" +
-          '<td><span class="mono" style="font-weight:600">' + esc(it.name) + '</span><br><span class="muted" style="font-size:11px">#' + esc(it.index) + " · 前缀 " + esc(it.prefix || "-") + "</span></td>" +
-          "<td>" + (it.up ? '<span class="pill pill-green">UP</span>' : '<span class="pill pill-gray">DOWN</span>') + "</td>" +
-          '<td><div class="chips">' + chips(addrs) + "</div></td>" +
-          '<td class="mono">' + esc(list(it.tables).join(", ") || "—") + "</td></tr>";
-      }).join("");
-    }
-  }
-
-  function setConn(ok, errMsg) {
-    $("conn-pill").className = "pill " + (ok ? "pill-green" : "pill-red");
-    $("conn-text").textContent = ok ? "已连接 netboxd" : "连接中断";
-    $("conn-banner").hidden = ok;
-    if (!ok) $("conn-banner-err").textContent = errMsg || "";
-  }
-
-  function refresh() {
-    if (state.loading) return Promise.resolve();
-    state.loading = true;
-    return Promise.allSettled([api("/healthz"), api("/api/v1/status")]).then(function (res) {
-      state.loading = false;
-      var stRes = res[1], hzRes = res[0];
-      try {
-        if (stRes.status === "fulfilled") {
-          setConn(true);
-          render(stRes.value, hzRes.status === "fulfilled" ? hzRes.value : null);
-        } else {
-          setConn(false, stRes.reason && stRes.reason.message);
-        }
-      } catch (e) {
-        setConn(false, e && e.message);
-      }
-    }).catch(function (e) {
-      state.loading = false;
-      setConn(false, e && e.message);
-    });
-  }
-
-  function reconcile() {
-    if (state.busy) return;
-    state.busy = true;
-    var btn = $("reconcile-btn");
-    btn.disabled = true;
-    btn.textContent = "正在同步与热重载…";
-    var ctrl = new AbortController();
-    var timer = setTimeout(function () { ctrl.abort(); }, 55000);
-    api("/api/v1/reconcile", { method: "POST", signal: ctrl.signal }).then(function (j) {
-      var r = j.result || {};
-      var parts = ["changed=" + !!r.changed, "reloaded=" + !!r.reloaded];
-      if (r.hash) parts.push("hash=" + String(r.hash).slice(0, 10));
-      toast("配置同步完成：" + parts.join(" · ") + (r.need_retry ? "（已安排重试）" : ""), "ok");
-      return refresh();
-    }).catch(function (e) {
-      toast("配置同步失败：" + (e && e.message ? e.message : e), "err");
-    }).then(function () {
-      clearTimeout(timer);
-      state.busy = false;
-      btn.disabled = false;
-      btn.textContent = "立即同步";
-    });
-  }
-
-  function copyHash() {
-    if (!state.lastHash) return;
-    var h = state.lastHash;
-    var done = function () { toast("已复制完整配置 SHA256 哈希", "ok"); };
-    var fallback = function () {
-      var ta = document.createElement("textarea");
-      ta.value = h;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand("copy"); done(); } catch (e) { toast("复制失败，请手动复制：" + h, "err"); }
-      document.body.removeChild(ta);
-    };
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(h).then(done, fallback);
-    } else {
-      fallback();
-    }
-  }
-
-  $("hash-btn").addEventListener("click", copyHash);
-  $("reconcile-btn").addEventListener("click", reconcile);
-  $("refresh-btn").addEventListener("click", function () { refresh(); });
-
-  $("vpn-grid").addEventListener("click", function (e) {
-    var b = e.target.closest("button[data-vpn]");
-    if (!b) return;
-    var enabled = b.dataset.next === "true";
-    if (!enabled && !window.confirm("暂停 " + b.dataset.vpn + " 并释放该线路独占的动态路由保护？")) return;
-    b.disabled = true;
-    api("/api/v1/vpn", {method:"POST", body:{name:b.dataset.vpn, enabled:enabled}})
-      .then(refresh).catch(function (err) { b.disabled = false; toast(err.message, "err"); });
+  let lines = cable('M130 120H420',visible), buttons = '';
+  shown.forEach((entry,n)=>{
+    const y = 120 + (n-(shown.length-1)/2)*78;
+    const v = entry?.v, live = !!v && running(v) && visible;
+    const d = `M420 120H505 C562 120 549 ${y} 608 ${y} H725`;
+    lines += cable(d,live);
+    const label = v ? state(v)[0] : '';
+    buttons += v ? `<button class="endpoint" style="top:${y/2.5}%" data-action="vpn" data-index="${entry.i}" title="${vpnName(v.name)} · ${esc(label)}">
+      ${provider(v.name)}<span class="flex"><strong>${vpnName(v.name)}</strong>${live&&list(v.interfaces).length?`<small>${esc(v.interfaces[0])}</small>`:`<small class="state-text">${visible?esc(label):'上次记录'}</small>`}</span>
+      ${dot(live?'green':'')}</button>` :
+      `<a class="endpoint" style="top:${y/2.5}%" href="#vpn">${icon('vpn')}另有 ${all.length-2} 条线路${icon('right')}</a>`;
   });
-
-  // Event delegation for dynamically rendered delete buttons
-  $("fwd-tbody").addEventListener("click", function (ev) {
-    var btn = ev.target.closest ? ev.target.closest(".fwd-del") : null;
-    if (!btn) return;
-    var proto = btn.getAttribute("data-proto");
-    var port = parseInt(btn.getAttribute("data-port"), 10);
-    if (!window.confirm("确认删除动态反向映射 " + proto.toUpperCase() + " :" + port + " ？")) return;
-    btn.disabled = true;
-    api("/api/v1/forwards?protocol=" + encodeURIComponent(proto) + "&listen_port=" + encodeURIComponent(port), { method: "DELETE" })
-      .then(function () {
-        toast("已删除动态反向映射 " + proto.toUpperCase() + ":" + port, "ok");
-        return refresh();
-      })
-      .catch(function (e) {
-        toast("删除失败：" + (e && e.message ? e.message : e), "err");
-        btn.disabled = false;
-      });
-  });
-
-  $("fwd-form").addEventListener("submit", function (ev) {
-    ev.preventDefault();
-    var proto = $("fwd-proto").value;
-    var lp = parseInt($("fwd-lp").value, 10);
-    var hp = parseInt($("fwd-hp").value, 10);
-    if (!(lp >= 1 && lp <= 65535) || !(hp >= 1 && hp <= 65535)) {
-      toast("端口必须在 1-65535 范围内", "err");
+  return `<section class="panel map">
+    <div class="head"><h2>组网拓扑</h2><div class="legend">${visible?`<span>${dot('green')}运行中</span><span>${dot()}未运行</span>`:'离线快照'}${more('vpn','管理线路')}</div></div>
+    <div class="topology">
+      <svg class="cables" aria-hidden="true" viewBox="0 0 1000 250" preserveAspectRatio="none">${lines}</svg>
+      ${$('devices').innerHTML}${buttons||'<a class="endpoint" style="top:48%" href="#vpn">暂无 VPN 线路</a>'}
+    </div>
+  </section>`;
+}
+function services() {
+  const sb = statusData.sing_box;
+  return `<section class="panel"><div class="head"><h2>服务状态</h2>${detail('service','详情')}</div>
+    <div class="services">
+      <div class="service row"><span class="tile ok">${icon('cube')}</span>
+        <div class="flex"><strong>sing-box</strong><small>透明代理内核${sb.main_pid?' · PID '+esc(sb.main_pid):''}</small></div>
+        ${sb.running?flag('运行中','ok'):flag('未运行','error')}</div>
+      <div class="service row"><span class="tile tcp">${icon('cpu')}</span>
+        <div class="flex"><strong>netboxd</strong><small>管理服务 · v${esc(statusData.version)}</small></div>
+        ${offline?flag('失联','error'):flag('运行中','ok')}</div>
+      ${facts([['持续运行',uptime(statusData.uptime_sec)],['配置应用',sb.last_apply_ok?'已成功应用':sb.last_error?'应用失败':'等待应用'],['热重载次数',esc(sb.reload_count||0)+' 次']])}
+    </div></section>`;
+}
+function routeState(r) {
+  if (statusData.plane?.error || offline) return ['待确认','warn'];
+  const path = chosen(r);
+  if (!path) return ['已阻断','error'];
+  if (path!==r.paths[0]) return ['备用接管','warn'];
+  return list(r.paths).some(p=>!p.healthy) ? ['备线异常','warn'] : ['正常','ok'];
+}
+function tools(placeholder,choices) {
+  return `<div class="tools"><label class="search flex">${icon('search')}<input id="search" aria-label="${placeholder}" type="search" placeholder="${placeholder}" value="${esc(query)}"></label>
+    <select aria-label="筛选" id="filter">${choices.map(([value,text])=>`<option value="${value}" ${filter===value?'selected':''}>${text}</option>`).join('')}</select></div>`;
+}
+const matches = values => values.join(' ').toLowerCase().includes(query.trim().toLowerCase());
+function routeTable(brief=false) {
+  const data = routes();
+  const visible = data.map((r,i)=>({r,i})).filter(({r})=>brief || (
+    matches([r.cidr,...list(r.paths).flatMap(p=>[p.name,p.path?.Device,p.path?.Gateway])]) &&
+    (!filter || routeState(r)[1]===filter)));
+  if (brief) visible.sort((a,b)=>Number(routeState(a.r)[1]==='ok')-Number(routeState(b.r)[1]==='ok'));
+  const rows = visible.slice(0,brief?5:visible.length).map(({r,i})=>{
+    const path = offline || statusData.plane?.error ? null : chosen(r);
+    const rest = list(r.paths).filter(p=>p!==path);
+    const paths = offline || statusData.plane?.error ? '上次记录见详情' : rest.map(p=>`<span class="${p.healthy?'muted':'error'}">${vpnName(p.name)}${p.healthy?'':' · 故障'}</span>`).join('、') || '—';
+    return `<tr data-detail="route" data-index="${i}">
+      <td><button class="detail-btn num" data-action="route" data-index="${i}">${esc(r.cidr)}</button></td>
+      <td data-label="新连接">${path?providerCell(path.name):'—'}</td>
+      <td data-label="其他线路">${paths}</td><td>${flag(...routeState(r))}</td></tr>`;
+  }).join('');
+  return rows?table(['目的网段','新连接出口','其他候选线路','状态'],rows):
+    empty('routes',data.length?'没有匹配的路由':'暂无接管的 IPv4 网段',more('vpn','查看 VPN 线路'));
+}
+const addForward = () => `<button class="btn primary" data-action="add" data-write>${icon('plus')}添加映射</button>`;
+function portTable(brief=false) {
+  const data = forwards();
+  const visible = data.map((f,i)=>({f,i})).filter(({f})=>brief||(
+    matches([f.protocol,f.listen_port,f.host_port])&&(!filter||filter===f.protocol)));
+  if (brief) visible.sort((a,b)=>Number(!!b.f.error)-Number(!!a.f.error));
+  const rows = visible.slice(0,brief?5:visible.length).map(({f,i})=>{
+    const api = f.source==='api';
+    const pair = `<span class="cell">${num(f.listen_port)}${icon('arrow')}${num(f.host_port)}</span>`;
+    const proto = `<span class="tag ${f.protocol==='udp'?'udp':'tcp'}">${esc(f.protocol.toUpperCase())}</span>`;
+    const state = offline?flag('快照'):f.error?flag('异常','error'):flag('正常','ok');
+    if (brief) return `<tr data-detail="port" data-index="${i}"><td>${proto}</td>
+      <td><button class="detail-btn" data-action="port" data-index="${i}">${pair}</button></td><td>${esc(f.active)}</td><td>${state}</td></tr>`;
+    return `<tr><td><button class="detail-btn row" data-action="port" data-index="${i}">${proto}${pair}</button></td>
+      <td>${state}</td><td data-label="来源">${api?'动态':'NixOS'}</td>
+      <td data-label="活跃 / 累计">${esc(f.active)} / ${esc(f.total)}</td>
+      <td class="wide">${api?`<div class="row"><button class="link" data-action="edit" data-index="${i}" data-write>${icon('edit')}编辑</button>
+      <button class="link remove" data-action="delete" data-index="${i}" data-write>${icon('trash')}删除</button></div>`:`<span class="row muted small">${icon('lock')}声明式托管</span>`}</td></tr>`;
+  }).join('');
+  if (!rows) return empty('ports',data.length?'没有匹配的映射':'暂无端口映射',!data.length&&brief?addForward():'');
+  return brief?table(['协议','监听 → 宿主','活跃','状态'],rows,'compact'):
+    table(['协议与端口（监听 → 宿主）','状态','来源','活跃 / 累计连接','操作'],rows);
+}
+function home() {
+  return `<div class="dashboard">${topology()}${services()}
+    <section class="panel"><div class="head"><h2>IPv4 路由${count(routes().length)}</h2>${more('routes')}</div>${routeTable(true)}</section>
+    <section class="panel"><div class="head"><h2>端口映射${count(forwards().length)}</h2>${more('ports')}</div>${portTable(true)}</section>
+  </div>`;
+}
+function vpnControl(v,i) {
+  if (!v.enabled || !v.managed) return `<span class="muted small">${v.enabled?'外部管理':'需通过 NixOS 启用'}</span>`;
+  return `<button class="btn tiny" data-action="toggle" data-index="${i}" data-write>${v.desired?'暂停线路':'恢复线路'}</button>`;
+}
+function vpnDetails(v) {
+  const active = routes().filter(r=>chosen(r)?.name===v.name);
+  return facts([
+    ['期望状态',v.desired?'开启':'关闭'],['进程 PID',num(v.pid||'—')],
+    ['网络接口',num(list(v.interfaces).join('、')||'—')],
+    ['线路网段',num(list(v.cidrs).join('、')||'—')],
+    ['新连接出口',offline||statusData.plane?.error?'待确认':active.length+' 个网段']
+  ]);
+}
+function vpnPage() {
+  const cards = vpns().map((v,i)=>`<section class="panel">
+    <div class="head"><h2>${provider(v.name)}${vpnName(v.name)}</h2>${flag(...state(v))}</div>
+    ${vpnDetails(v)}
+    <div class="panel-foot row between"><button class="link" data-action="vpn" data-index="${i}">线路详情${icon('right')}</button>${vpnControl(v,i)}</div>
+    </section>`).join('');
+  return `<div class="vpns">${cards||empty('vpn','暂无适配器')}</div>
+    <p class="tips" style="margin-top:16px">仅保护 IPv4。暂停线路会释放其独占网段的动态保护，显式保护仍然生效。线路运行状态不代表所有目的网段都可达。</p>`;
+}
+function networkPage() {
+  const data = statusData.networks || {}, sb = statusData.sing_box;
+  const rows = interfaces().map(v=>`<tr><td>${num(v.name)} <small>#${esc(v.index)} · ${esc(v.prefix)}</small></td>
+    <td>${v.up?flag('UP','ok'):flag('DOWN')}</td><td data-label="接口地址">${list(v.addrs).map(num).join('<br>')||'—'}</td>
+    <td data-label="路由表">${num(list(v.tables).join(', ')||'—')}</td><td class="wide">${chips(v.cidrs)}</td></tr>`).join('');
+  return `<div class="stack"><section class="panel"><div class="head"><h2>Netlink 接口${count(interfaces().length)}</h2>
+    <small>探测于 ${formatTime(data.updated_at)}</small></div>
+    ${rows?table(['接口与前缀','状态','接口地址','路由表','网段'],rows):empty('net','未探测到匹配的组网接口')}</section>
+    <section class="panel"><div class="head"><h2>分流与 DNS</h2></div><div class="block">
+      <h3>sing-box 直连网段</h3>${chips(sb.direct_cidrs)}
+      <h3>私有域名</h3>${chips(sb.private_domains)}
+      <h3>Netlink 汇总网段</h3>${chips(data.cidrs)}
+    </div></section></div>`;
+}
+function listPage() {
+  const isRoute = page==='routes';
+  return `<section class="panel"><div class="head"><h2>${isRoute?'目的网段':'反向端口映射'}${count(isRoute?routes().length:forwards().length)}</h2>
+    ${isRoute?'':addForward()}
+    ${isRoute?tools('搜索网段、线路或接口',[['','全部状态'],['ok','正常'],['warn','接管或异常'],['error','阻断']]):
+      tools('搜索端口或协议',[['','全部协议'],['tcp','TCP'],['udp','UDP']])}</div>
+    <div id="results">${isRoute?routeTable():portTable()}</div>
+    <div class="panel-foot">${isRoute?'按优先级选择首条可用线路。点击网段可查看各候选线路的接口、网关与标记。':'容器监听端口转发至宿主机。动态映射会持久保存，声明式映射由 NixOS 管理。'}</div></section>`;
+}
+function toast(text) {
+  clearTimeout(toastTimer);
+  $('toast').textContent=text;
+  $('toast').hidden=false;
+  toastTimer=setTimeout(()=>$('toast').hidden=true,4500);
+}
+function writes() {
+  document.querySelectorAll('[data-write]').forEach(btn=>btn.disabled=offline||busy);
+  $('sync').classList.toggle('spin',busy);
+  $('refresh').disabled=busy;
+}
+function warnings(message) {
+  const issues = [];
+  const sb = statusData?.sing_box;
+  if (offline) issues.push(['error',(lastUpdate?'已断开连接。以下为上次成功读取的快照，写操作已暂停。':'无法连接 netboxd。')+(message||'')]);
+  if (!offline && sb && !sb.running) issues.push(['error','sing-box 未运行，请检查容器内的 sing-box 服务。']);
+  if (sb?.last_error) issues.push(['warn','配置应用失败 · '+sb.last_error+' · '+formatTime(sb.last_attempt_at)]);
+  if (statusData?.plane?.error) issues.push(['warn','路由状态暂不可用，出口信息仅供参考。'+statusData.plane.error]);
+  const blocked = routes().filter(r=>routeState(r)[1]==='error').length;
+  if (blocked) issues.push(['warn',blocked+' 个网段没有可用出口，当前已阻断。']);
+  $('alerts').innerHTML=issues.map(([level,text])=>`<div class="notice ${level}">${esc(text)}</div>`).join('');
+}
+function updateList() {
+  if (!$('results')) return;
+  const html = page==='routes'?routeTable():portTable();
+  if (html!==$('results').lastHTML) {
+    $('results').innerHTML=html;
+    $('results').lastHTML=html;
+  }
+  writes();
+}
+function render() {
+  const view=$('view');
+  if (!statusData) {
+    if (offline && $('alerts').childElementCount) view.innerHTML=`<section class="panel">${empty('pulse','状态读取失败','<button class="btn" data-action="retry">重新连接</button>')}</section>`;
+    return;
+  }
+  // Keep inputs and their selection intact while polling.
+  if ($('results') && view.dataset.page===page) {
+    $('view').querySelector('.count').textContent=page==='routes'?routes().length:forwards().length;
+    updateList();
+  } else {
+    const html = page==='home'?home():page==='vpn'?vpnPage():page==='net'?networkPage():listPage();
+    if (view.dataset.page!==page || view.lastHTML!==html) {
+      const active = document.activeElement;
+      const key = view.contains(active) ? [active.dataset.action,active.dataset.index] : null;
+      view.innerHTML=html;
+      view.lastHTML=html;
+      if (key?.[0]) Array.from(view.querySelectorAll('[data-action]')).find(b=>b.dataset.action===key[0]&&b.dataset.index===key[1])?.focus({preventScroll:true});
+    }
+  }
+  view.dataset.page=page;
+  writes();
+}
+function navigate() {
+  const hash=location.hash.slice(1);
+  page=Object.hasOwn(pages,hash)?hash:'home';
+  if (modal.open) modal.close();
+  query=filter='';
+  $('title').textContent=pages[page];
+  document.title=pages[page]+' · net-box 控制台';
+  for (const a of $('nav').children) {
+    if (a.hash==='#'+page) a.setAttribute('aria-current','page');
+    else a.removeAttribute('aria-current');
+  }
+  render();
+  window.scrollTo(0,0);
+}
+async function api(path,options={},controller=new AbortController()) {
+  const timeout=setTimeout(()=>controller.abort(),options.method?55000:8000);
+  try {
+    const response = await fetch(path,{
+      method:options.method||'GET',cache:'no-store',signal:controller.signal,
+      headers:{'X-Net-Box':'1','Content-Type':'application/json'},
+      body:options.body?JSON.stringify(options.body):undefined
+    });
+    const data = await response.json().catch(()=>null);
+    if (!response.ok || !data || data.ok===false) throw new Error(data?.error||'响应异常（HTTP '+response.status+'）');
+    return data;
+  } catch (err) {
+    if (err.name==='AbortError') throw new Error('请求超时，请刷新状态后确认。');
+    throw err;
+  } finally { clearTimeout(timeout); }
+}
+async function refresh() {
+  if (loading||busy||modal.open) return;
+  loading=true;
+  $('refresh').classList.add('spin');
+  const ctl = new AbortController();
+  readController=ctl;
+  try {
+    const [st,hz] = await Promise.allSettled([api('/api/v1/status',{},ctl),api('/healthz',{},ctl)]);
+    if (readController!==ctl) return;
+    if (st.status!=='fulfilled') throw st.reason;
+    if (!st.value?.sing_box || st.value.ok!==true) throw new Error('状态数据不完整');
+    statusData=st.value;
+    health=hz.value;
+    offline=false;
+    lastUpdate=new Date();
+    $('stamp').textContent='更新于 '+lastUpdate.toLocaleTimeString('zh-CN',{hour12:false});
+    $('connection').innerHTML=dot('green')+'已连接';
+    $('version').textContent='net-box  v'+statusData.version+'  ·  IPv4';
+    warnings();
+  } catch(err) {
+    if (readController!==ctl) return;
+    offline=true;
+    $('connection').innerHTML=dot()+'连接中断';
+    warnings(err.message);
+  } finally {
+    if (readController===ctl) {
+      loading=false;
+      $('refresh').classList.remove('spin');
+      writes();
+      if (!modal.open) render();
+    }
+  }
+}
+async function mutate(path,options,success) {
+  if (offline||busy) return;
+  busy=true;
+  readController?.abort();
+  readController=null;
+  loading=false;
+  $('refresh').classList.remove('spin');
+  writes();
+  const errorBox=$('dialog-error');
+  if(errorBox) errorBox.hidden=true;
+  try {
+    const data=await api(path,options);
+    if (modal.open) modal.close();
+    toast(success(data));
+  } catch(err) {
+    if (modal.open && errorBox) {
+      errorBox.textContent=err.message;
+      errorBox.hidden=false;
+    } else toast(err.message);
+  } finally {
+    busy=false;
+    writes();
+    await refresh();
+  }
+}
+function setRate(seconds) {
+  rate=seconds;
+  clearInterval(timer);
+  $('refresh').innerHTML=icon('refresh')+`<span>${rate?'<span class="auto-text">自动刷新 </span>'+rate+'s':'手动刷新'}</span>`;
+  $('intervals').innerHTML=intervals.map(v=>`<button class="row between" role="menuitemradio" aria-checked="${rate===v}" data-rate="${v}">${v?'每 '+v+' 秒':'仅手动'}${v===rate?icon('check'):''}</button>`).join('');
+  if (rate) timer=setInterval(()=>{if (!document.hidden && !modal.open) refresh();},rate*1000);
+}
+const closeBtn='<button type="button" class="btn" data-action="close">取消</button>';
+function dialog(title,body,actions='') {
+  // Keep the snapshot behind a confirmation stable, including during a pending poll.
+  if (loading) {
+    readController?.abort();
+    readController=null;
+    loading=false;
+    $('refresh').classList.remove('spin');
+  }
+  modal.innerHTML=`<div class="head"><h2 id="dialog-title">${title}</h2><button type="button" class="icon" data-action="close" aria-label="关闭">${icon('close')}</button></div>
+    <div class="block">${body}<div role="alert" class="notice error" id="dialog-error" hidden></div>
+    ${actions?`<div class="foot">${actions}</div>`:''}`;
+  if (!modal.open) modal.showModal();
+  modal.scrollTop=0;
+  writes();
+}
+function showService() {
+  const sb=statusData.sing_box;
+  dialog('服务详情',facts([
+    ['netboxd 版本',num(statusData.version)],['运行时长',uptime(statusData.uptime_sec)],
+    ['数据目录',num(health?.data_dir||'—')],['sing-box PID',num(sb.main_pid||'—')],
+    ['代理端口',num(health?.proxy_port||'—')],['配置文件',num(sb.config_path||'—')],
+    ['最近应用',formatTime(sb.last_applied_at)],['最近尝试',formatTime(sb.last_attempt_at)],
+    ['配置应用 / 热重载',esc(sb.apply_count)+' / '+esc(sb.reload_count)]
+  ])+`<h3 class="row between">配置 SHA256 ${sb.config_hash?`<button class="link" data-action="copy">${icon('copy')}复制</button>`:''}</h3>
+    ${num(sb.config_hash||'—')}<p class="tips" style="margin-top:14px">这里显示容器内的进程状态。请在宿主机运行 <code>sudo net-box status</code> 确认透明引流是否开启。</p>`);
+}
+function showRoute(i) {
+  const r=routes()[i];
+  const items = list(r.paths).map((p,index)=>`<h3 class="row between">${index+1}. ${vpnName(p.name)}${p.healthy?flag('可用','ok'):flag('故障','error')}</h3>
+    ${facts([['接口',num(p.path?.Device||'—')],['网关',num(p.path?.Gateway||'直连')],['路由标记',num(p.mark)]])}`).join('');
+  dialog('IPv4 路由 · '+esc(r.cidr),`<div class="row between">新连接出口 ${offline||statusData.plane?.error?'待确认':chosen(r)?providerCell(chosen(r).name):flag('已阻断','error')}</div>
+    ${items||'<p class="tips">没有可用的候选线路。</p>'}`);
+}
+function showVPN(i) {
+  const v=vpns()[i];
+  const destinations=routes().filter(r=>chosen(r)?.name===v.name).map(r=>r.cidr);
+  dialog(`${provider(v.name)} ${vpnName(v.name)}`,`<div class="row between">${flag(...state(v))}${vpnControl(v,i)}</div>${vpnDetails(v)}
+    ${v.detail?`<p class="tips">${esc(v.detail)}</p>`:''}
+    <h3>${offline||statusData.plane?.error?'上次记录的':'当前'}新连接网段</h3>${chips(destinations)}`);
+}
+function toggle(i) {
+  const v=vpns()[i];
+  if (!v?.enabled||!v.managed||busy||offline) return;
+  const enabled=!v.desired;
+  const apply=()=>mutate('/api/v1/vpn',{method:'POST',body:{name:v.name,enabled}},
+    ()=>(enabled?'已请求恢复 ':'已请求暂停 ')+v.name);
+  if (enabled) return apply();
+  dialog('暂停 '+vpnName(v.name)+'？','<p>该线路独占网段的动态保护将被解除，流量可能改为直连。显式保护仍然生效。</p>',
+    closeBtn+'<button class="btn danger" data-write id="confirm">暂停线路</button>');
+  $('confirm').onclick=apply;
+}
+function showPort(i) {
+  const f=forwards()[i];
+  const buttons=f.source==='api'?`<button class="btn remove" data-action="delete" data-index="${i}" data-write>删除</button>
+    <button class="btn primary" data-action="edit" data-index="${i}" data-write>编辑映射</button>`:'';
+  dialog('端口映射详情',facts([['协议',esc(f.protocol.toUpperCase())],['容器监听',num(f.listen_port)],['宿主目标',num(f.host_port)],
+    ['来源',f.source==='api'?'动态':'NixOS 声明式'],['活跃连接',esc(f.active)],['累计连接',esc(f.total)]])+
+    (f.error?`<p class="notice error">${esc(f.error)}</p>`:''),buttons);
+}
+function editPort(f) {
+  if (busy || offline || (f && f.source!=='api')) return;
+  const locked=f?'disabled':'';
+  dialog(f?'编辑端口映射':'添加端口映射',`<form id="mapping" class="dialog-fields">
+    <label>传输协议<select name="protocol" ${locked}><option value="tcp">TCP</option><option value="udp" ${f?.protocol==='udp'?'selected':''}>UDP</option></select></label>
+    <div class="cols"><label>容器监听端口<input name="listen" type="number" min="1" max="65535" required placeholder="如 2222" value="${esc(f?.listen_port)}" ${locked}></label>
+    <label>宿主目标端口<input name="host" type="number" min="1" max="65535" required placeholder="如 22" value="${esc(f?.host_port)}"></label></div>
+    <p class="tips">映射会监听容器的所有 IPv4 接口，允许组网对端访问宿主服务。保存后重启仍然生效。</p></form>`,
+    closeBtn+`<button class="btn primary" type="submit" form="mapping" data-write>${f?'保存更改':'添加映射'}</button>`);
+  const form=$('mapping');
+  form.querySelector('input:not(:disabled)').focus();
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const fields=form.elements;
+    const body={protocol:fields.protocol.value,listen_port:Number(fields.listen.value),host_port:Number(fields.host.value)};
+    if (!f && forwards().some(item=>item.protocol===body.protocol&&item.listen_port===body.listen_port)) {
+      $('dialog-error').textContent='此协议和监听端口已有映射。请编辑动态映射，或选择其他端口。';
+      $('dialog-error').hidden=false;
       return;
     }
-    var btn = $("fwd-submit");
-    btn.disabled = true;
-    api("/api/v1/forwards", { method: "POST", body: { protocol: proto, listen_port: lp, host_port: hp } })
-      .then(function () {
-        toast("已添加并持久化反向映射 " + proto.toUpperCase() + " " + lp + " → " + hp, "ok");
-        $("fwd-lp").value = "";
-        $("fwd-hp").value = "";
-        return refresh();
-      })
-      .catch(function (e) {
-        toast("添加反向映射失败：" + (e && e.message ? e.message : e), "err");
-      })
-      .then(function () { btn.disabled = false; });
-  });
-
-  function tickLoop() {
-    if (state.timer) clearInterval(state.timer);
-    state.timer = setInterval(function () {
-      if ($("auto-refresh").checked && !document.hidden) refresh();
-    }, 3000);
+    mutate('/api/v1/forwards',{method:'POST',body},()=>f?'已更新端口映射':'已添加端口映射');
+  };
+}
+function removePort(f) {
+  if (!f||f.source!=='api'||offline||busy) return;
+  dialog('删除端口映射？',`删除后，组网对端将无法通过 ${esc(f.protocol.toUpperCase())} ${num(f.listen_port)} 访问宿主端口 ${num(f.host_port)}。`,
+    closeBtn+'<button class="btn danger" id="confirm" data-write>确认删除</button>');
+  $('confirm').onclick=()=>mutate('/api/v1/forwards?'+new URLSearchParams({protocol:f.protocol,listen_port:f.listen_port}),
+    {method:'DELETE'},()=>'已删除端口映射');
+}
+async function copyHash(button) {
+  const hash=statusData.sing_box.config_hash;
+  let copied=false;
+  try { await navigator.clipboard.writeText(hash); copied=true; }
+  catch {
+    const field=document.createElement('textarea');
+    field.value=hash;
+    field.style.position='fixed';
+    modal.append(field);
+    field.select();
+    try { copied=document.execCommand('copy'); } catch {}
+    field.remove();
   }
-  document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && $("auto-refresh").checked) refresh();
-  });
-  $("auto-refresh").addEventListener("change", function () {
-    if ($("auto-refresh").checked) refresh();
-  });
-
-  tickLoop();
-  refresh();
-})();
+  button.textContent=copied?'已复制':'请手动复制';
+}
+function help(host=false) {
+  const endpoints=['/healthz','/api/v1/status','/api/v1/plane','/api/v1/networks','/api/v1/vpn','/api/v1/forwards','/api/v1/summary'];
+  dialog(host?'宿主机引流':'CLI 与 API',`<p class="tips">在宿主机执行 <code>sudo net-box status</code> 检查引流和路由状态。全局启停仅由宿主机控制。</p>
+    <code>net-box on | off | status | reload | ui</code>
+    <h3>状态接口</h3><div class="api-list">${endpoints.map(path=>`<a class="row between" href="${path}" target="_blank" rel="noopener"><code>${path}</code> ↗</a>`).join('')}</div>`);
+}
+const actions={
+  service:showService, host:()=>help(true),help:()=>help(), retry:refresh,
+  route:showRoute, vpn:showVPN, toggle, port:showPort,
+  edit:i=>editPort(forwards()[i]),add:()=>editPort(),delete:i=>removePort(forwards()[i]),
+  copy:(_,button)=>copyHash(button),close:()=>modal.close()
+};
+document.addEventListener('click',event=>{
+  const link=event.target.closest('[data-action],[data-detail],[data-rate]');
+  if (!event.target.closest('#frequency')) menu(false);
+  if (!link||link.disabled||(busy && link.dataset.action==='close')) return;
+  if (link.dataset.rate!==undefined) {
+    setRate(Number(link.dataset.rate));
+    savePref('rate',rate);
+    if (rate) refresh();
+    return;
+  }
+  const key=link.dataset.action||link.dataset.detail;
+  actions[key]?.(Number(link.dataset.index),link);
+});
+modal.onclose=()=>{
+  if (modal.open) return;
+  modal.innerHTML='';
+  render();
+  if (rate && !busy && !document.hidden) refresh();
+};
+modal.oncancel=e=>{if(busy) e.preventDefault();};
+modal.onclick=e=>{if(e.target===modal && !busy) modal.close();};
+document.addEventListener('input',event=>{
+  if (event.target.id==='search') {query=event.target.value;updateList();}
+});
+document.addEventListener('change',event=>{
+  if (event.target.id==='filter') {filter=event.target.value;updateList();}
+});
+function menu(open) {
+  $('intervals').hidden=!open;
+  $('frequency').setAttribute('aria-expanded',String(open));
+}
+$('frequency').onclick=()=>menu($('intervals').hidden);
+document.addEventListener('keydown',e=>{if(e.key==='Escape') menu(false);});
+$('refresh').onclick=refresh;
+$('sync').onclick=()=>mutate('/api/v1/reconcile',{method:'POST'},({result:r})=>
+  r?.need_retry?'配置已保存，正在等待重试':r?.reloaded?'配置已同步并热重载':r?.changed?'已更新配置':'配置已是最新');
+window.addEventListener('hashchange',navigate);
+document.addEventListener('visibilitychange',()=>{if (!document.hidden&&rate&&!modal.open) refresh();});
+navigate();
+setRate(rate);
+refresh();
 </script>
 </body>
 </html>
