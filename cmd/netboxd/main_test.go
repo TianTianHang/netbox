@@ -64,7 +64,7 @@ func TestBootstrapDNS(t *testing.T) {
 				ips[srv.Tag] = srv.Server
 			}
 			rules := cfg.DNS.Rules
-			if len(rules) != 5 || !slices.Equal(rules[3].Inbound, []string{"dns-in"}) || rules[4].Server != "fakeip" {
+			if len(rules) != 5 || !slices.Equal(rules[3].Inbound, []string{"dns-in", "dns-host"}) || rules[4].Server != "fakeip" {
 				t.Fatalf("unexpected DNS rule order: %+v", rules)
 			}
 			for i, want := range []struct{ root, ip string }{

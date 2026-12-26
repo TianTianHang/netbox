@@ -301,6 +301,9 @@ func render(in RenderInput, overlay UserOverlay) ([]byte, []string, []string, er
 	// 1. private domain suffixes -> private DNS (never FakeIP)
 	// 2. container-local dns-in queries -> real upstream answers (protects tailscaled/wg daemons from FakeIP)
 	// 3. all other A/AAAA queries -> FakeIP (TTL=1 so disable/off expires caches in ~1s)
+	// A wildcard UDP listener on :53 prevents TProxy from binding the
+	// original resolver address to return transparent DNS replies.
+	dnsInbounds := []string{"dns-in", "dns-host"}
 	dnsRules := []map[string]any{}
 	for gi, g := range groups {
 		dnsRules = append(dnsRules, map[string]any{
@@ -310,7 +313,7 @@ func render(in RenderInput, overlay UserOverlay) ([]byte, []string, []string, er
 		})
 	}
 	dnsRules = append(dnsRules,
-		map[string]any{"inbound": []string{"dns-in"}, "server": "bootstrap-dns-1"},
+		map[string]any{"inbound": dnsInbounds, "server": "bootstrap-dns-1"},
 		map[string]any{"query_type": []string{"A", "AAAA"}, "server": "fakeip", "rewrite_ttl": 1},
 	)
 
@@ -324,7 +327,13 @@ func render(in RenderInput, overlay UserOverlay) ([]byte, []string, []string, er
 		{
 			"type":        "direct",
 			"tag":         "dns-in",
-			"listen":      "0.0.0.0",
+			"listen":      "127.0.0.1",
+			"listen_port": s.DNSPort,
+		},
+		{
+			"type":        "direct",
+			"tag":         "dns-host",
+			"listen":      s.LocalAddress,
 			"listen_port": s.DNSPort,
 		},
 	}
@@ -383,7 +392,7 @@ func render(in RenderInput, overlay UserOverlay) ([]byte, []string, []string, er
 	}
 
 	routeRules := []map[string]any{
-		{"inbound": []string{"dns-in"}, "action": "hijack-dns"},
+		{"inbound": dnsInbounds, "action": "hijack-dns"},
 		{"port": 53, "action": "hijack-dns"},
 	}
 	if len(allDomains) > 0 {
