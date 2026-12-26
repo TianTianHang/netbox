@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -98,6 +99,10 @@ func (w *WireGuardAdapter) Start(ctx context.Context) error {
 			if err := w.reconcileOnce(runCtx); err != nil && runCtx.Err() == nil {
 				w.mu.Lock()
 				w.st.State = "degraded"
+				w.st.Detail = err.Error()
+				if w.wgProc != nil {
+					w.st.PID = w.wgProc.PID()
+				}
 				w.mu.Unlock()
 				log.Printf("vpn/wireguard: reconcile: %v", err)
 			}
@@ -146,7 +151,7 @@ func (w *WireGuardAdapter) ensureUserspaceProc(ctx context.Context, ifName strin
 	proc := w.wgProc
 	if proc != nil && proc.PID() != 0 {
 		w.mu.Unlock()
-		return nil
+		return w.checkOwnership(ifName, false)
 	}
 	w.mu.Unlock()
 
@@ -165,21 +170,89 @@ func (w *WireGuardAdapter) ensureUserspaceProc(ctx context.Context, ifName strin
 		return fmt.Errorf("start wireguard-go: %w", err)
 	}
 	w.mu.Lock()
+	// A new TUN has no configuration, even if the input file is unchanged.
+	w.lastHash = ""
+	w.st.State, w.st.Detail, w.st.PID = "starting", "waiting for userspace WireGuard", np.PID()
 	w.wgProc = np
 	w.mu.Unlock()
 
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if w.linkExists(ctx, ifName) {
+			if err := w.checkOwnership(ifName, true); err != nil {
+				_ = np.Stop(ctx)
+				return err
+			}
 			return nil
 		}
 		select {
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-np.Done():
 			return fmt.Errorf("wireguard-go exited early (see %s)", logPath)
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
+	_ = np.Stop(ctx)
 	return fmt.Errorf("wireguard-go TUN %s not created within 10s", ifName)
+}
+
+// Verify the applied configuration separately from reachability. An idle
+// WireGuard peer need not have a recent handshake.
+func (w *WireGuardAdapter) verifyConfig(ctx context.Context, name string, cfg *WGConfig) error {
+	iface, err := net.InterfaceByName(name)
+	if err != nil {
+		return err
+	}
+	if iface.Flags&net.FlagUp == 0 {
+		return fmt.Errorf("%s is down", name)
+	}
+	if cfg.MTU > 0 && iface.MTU != cfg.MTU {
+		return fmt.Errorf("%s MTU mismatch", name)
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return err
+	}
+	have := make(map[string]bool)
+	for _, a := range addrs {
+		have[a.String()] = true
+	}
+	for _, addr := range cfg.Address {
+		prefix, err := netip.ParsePrefix(addr)
+		if err != nil || !have[prefix.String()] {
+			return fmt.Errorf("%s missing address %s", name, addr)
+		}
+	}
+	out, err := runCommandStdout(ctx, 5*time.Second, []string{w.s.WGBin, "show", name, "peers"})
+	if err != nil {
+		return err
+	}
+	if !peersMatch(cfg.Peers, out) {
+		return fmt.Errorf("%s peer set mismatch", name)
+	}
+	if w.s.VPN.WireGuard.UseUserspace && (w.wgProc == nil || w.wgProc.PID() == 0) {
+		return fmt.Errorf("wireguard-go exited")
+	}
+	return nil
+}
+
+func peersMatch(want []WGPeer, out string) bool {
+	keys := strings.Fields(out)
+	if len(keys) != len(want) {
+		return false
+	}
+	have := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		have[k] = true
+	}
+	for _, p := range want {
+		if !have[p.PublicKey] {
+			return false
+		}
+		delete(have, p.PublicKey)
+	}
+	return true
 }
 
 func (w *WireGuardAdapter) reconcileOnce(ctx context.Context) error {
@@ -232,15 +305,19 @@ func (w *WireGuardAdapter) reconcileOnce(ctx context.Context) error {
 		}
 	}
 
-	w.mu.Lock()
-	needFullApply := sig != w.lastHash || !w.linkExists(ctx, ifName)
-	var oldRoutes []string
-	if needFullApply {
-		oldRoutes = append([]string(nil), w.appliedRoutes...)
+	needFullApply := sig != w.lastHash
+	if !needFullApply {
+		if err := w.verifyConfig(ctx, ifName, cfg); err != nil {
+			w.mu.Lock()
+			w.st.State, w.st.Detail = "degraded", err.Error()
+			w.mu.Unlock()
+			needFullApply = true
+		}
 	}
-	w.mu.Unlock()
-
 	if needFullApply {
+		// Never cache a partial apply. Retain learned prefixes for protection.
+		w.lastHash = ""
+		oldRoutes := append([]string(nil), w.appliedRoutes...)
 		// 1. Apply native wg key/peer config via 0600 temp file in runtime tmpfs (deleted immediately).
 		if err := os.MkdirAll(w.s.RunDir, 0o755); err != nil {
 			return err
@@ -261,13 +338,15 @@ func (w *WireGuardAdapter) reconcileOnce(ctx context.Context) error {
 			return cerr
 		}
 		if _, err := runCommand(ctx, 10*time.Second, []string{w.s.WGBin, "setconf", ifName, tmpName}, nil); err != nil {
-			os.Remove(tmpName)
-			return err
+			// wg diagnostics can quote lines from the secret-bearing file.
+			return fmt.Errorf("wg setconf failed for %s", ifName)
 		}
 		os.Remove(tmpName) // delete secret-bearing file immediately after setconf
 
 		// 2. Apply addresses (never write DNS from config to resolv.conf).
-		_ = w.ipCmd(ctx, "addr", "flush", "dev", ifName)
+		if err := w.ipCmd(ctx, "addr", "flush", "dev", ifName); err != nil {
+			return err
+		}
 		for _, addr := range cfg.Address {
 			if strings.Contains(addr, ":") {
 				if err := w.ipCmd(ctx, "-6", "addr", "add", addr, "dev", ifName); err != nil {
@@ -278,7 +357,9 @@ func (w *WireGuardAdapter) reconcileOnce(ctx context.Context) error {
 			}
 		}
 		if cfg.MTU > 0 {
-			_ = w.ipCmd(ctx, "link", "set", "dev", ifName, "mtu", fmt.Sprintf("%d", cfg.MTU))
+			if err := w.ipCmd(ctx, "link", "set", "dev", ifName, "mtu", strconv.Itoa(cfg.MTU)); err != nil {
+				return err
+			}
 		}
 		if err := w.ipCmd(ctx, "link", "set", "dev", ifName, "up"); err != nil {
 			return err
@@ -324,33 +405,22 @@ func (w *WireGuardAdapter) reconcileOnce(ctx context.Context) error {
 			applied = append(applied, c)
 		}
 
+		if err := w.verifyConfig(ctx, ifName, cfg); err != nil {
+			return err
+		}
 		w.mu.Lock()
 		w.lastHash = sig
 		w.appliedRoutes = sortedUnique(applied)
 		w.st.Interfaces = []string{ifName}
 		w.st.CIDRs = append([]string(nil), w.appliedRoutes...)
-		w.st.State = "running"
-		w.st.Detail = fmt.Sprintf("configured via %s (%s): %d peer(s), %d non-default route(s)", modeLabel(w.s.VPN.WireGuard.UseUserspace), ifName, len(cfg.Peers), len(w.appliedRoutes))
-		w.st.PID = 0
-		if proc := w.wgProc; proc != nil {
-			w.st.PID = proc.PID()
-		}
 		w.mu.Unlock()
-	} else {
-		// Health check: link still exists and process (if userspace) still alive.
-		if !w.linkExists(ctx, ifName) {
-			w.mu.Lock()
-			w.lastHash = "" // force re-apply next tick
-			w.mu.Unlock()
-		} else {
-			w.mu.Lock()
-			w.st.State = "running"
-			w.st.Interfaces = []string{ifName}
-			if proc := w.wgProc; proc != nil {
-				w.st.PID = proc.PID()
-			}
-			w.mu.Unlock()
-		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.st.State = "running"
+	w.st.Detail = fmt.Sprintf("configured via %s (%s): %d peer(s), %d non-default route(s)", modeLabel(w.s.VPN.WireGuard.UseUserspace), ifName, len(cfg.Peers), len(w.appliedRoutes))
+	if proc := w.wgProc; proc != nil {
+		w.st.PID = proc.PID()
 	}
 	return nil
 }
