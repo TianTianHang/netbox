@@ -14,7 +14,7 @@ get() { curl --noproxy '*' -fsS --max-time 3 "$@"; }
 expect() {
   local want=$1 got
   shift
-  got=$("$@") || return 1
+  got=$("$@") || { echo "Command failed: $* ($got)" >&2; return 1; }
   if [[ $got != "$want" ]]; then
     echo "Expected '$want' from $*, got '$got'" >&2
     return 1
@@ -32,8 +32,19 @@ eventually() {
 }
 blocked() {
   local rc=0
-  curl --noproxy '*' -sS --max-time 2 "$1" || rc=$?
+  # A timeout alone cannot prove packets stayed off the WAN.
+  ip netns exec peer nft -f - <<'NFT'
+table inet audit {
+  chain input {
+    type filter hook input priority filter; policy accept;
+    iifname "wan1" ip daddr { 10.42.0.1, 203.0.113.11 } tcp dport 8080 counter
+  }
+}
+NFT
+  curl --noproxy '*' -s --max-time 2 "$1" || rc=$?
   [[ $rc == 28 ]] || { echo "Expected $1 to time out, curl returned $rc"; exit 1; }
+  ip netns exec peer nft list chain inet audit input | grep -F 'counter packets 0 bytes 0'
+  ip netns exec peer nft delete table inet audit
 }
 active() {
   get "$api/api/v1/summary" | grep -F "L3: 10.42.0.0/24 -> $1"
@@ -119,7 +130,14 @@ JSON
 net-box reload
 check_path primary 1 initial
 expect 10.98.1.2 get "$protected"
+dns public.test | grep -E '^198\.(18|19)\.'
 baseline=$(identity)
+echo "Pausing and resuming a single managed VPN"
+net-box vpn primary off
+check_path backup 2 manual
+net-box vpn primary on
+check_path primary 1 resumed
+expect "$baseline" identity
 echo "Losing primary, restoring primary, losing both"
 ip -n peer link set peer1 down
 check_path backup 2 failover
@@ -136,6 +154,7 @@ check_path backup 2 restored
 echo "Pausing the proxy, then stopping the container and checking guard behavior"
 net-box off
 expect 192.0.2.1 get "$public"
+expect 192.0.2.1 dns real.test
 blocked "$protected"
 expect 10.98.2.2 get "$private"
 expect 10.98.2.2 dns paused.corp.test
