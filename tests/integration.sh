@@ -168,6 +168,10 @@ ip -n peer link set peer1 up
 net-box on
 check_path primary 1 restarted
 udp_forward
+# shellcheck source=tests/resilience.sh
+source "$2"
+exercise_faults "$3"
+upgrade_rollback
 get -H 'X-Net-Box: 1' -X DELETE "$api/api/v1/forwards?protocol=udp&listen_port=18080"
 ip -4 route show default | diff -u /tmp/before.routes -
 diff -u /tmp/before.resolv /etc/resolv.conf

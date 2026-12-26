@@ -1,5 +1,6 @@
-{ pkgs, mode }:
+{ pkgs, mode, soak ? false }:
 let
+  duration = if soak then 7200 else 60;
   # The peer keys are created at boot by the guest, never by the Nix build.
   tunnel = id: {
     interfacePrefixes = [ "wg${id}" ];
@@ -20,10 +21,21 @@ let
   };
 in
 pkgs.testers.runNixOSTest {
-  name = "net-box-${mode}";
-  nodes.machine = { lib, ... }: {
+  name = "net-box-${mode}${pkgs.lib.optionalString soak "-soak"}";
+  globalTimeout = duration + 1500;
+  nodes.machine = { config, lib, ... }: {
     imports = [ ../modules/default.nix ];
-    virtualisation.memorySize = 2048;
+    virtualisation.memorySize = 2560;
+    # Both closures are built offline, including the real container module.
+    system.switch.enable = true;
+    nix.enable = true;
+    virtualisation.additionalPaths = [ config.system.build.toplevel ];
+    specialisation.upgrade.configuration = {
+      environment.etc."net-box-ci-upgraded".text = "generation-b";
+      services.net-box.reverseForwards = [
+        { protocol = "tcp"; listenPort = 18082; hostPort = 18081; }
+      ];
+    };
     environment.etc."net-box-ci-guest".text = mode;
     boot.kernelModules = [ "tun" "nft_tproxy" "wireguard" ];
     networking.firewall.enable = lib.mkForce true;
@@ -56,9 +68,13 @@ pkgs.testers.runNixOSTest {
     machine.start()
     machine.wait_for_unit("multi-user.target")
     try:
-        print(machine.succeed("bash ${./integration.sh} ${./peer.py}", timeout=360))
+        print(machine.succeed(
+            "bash ${./integration.sh} ${./peer.py} ${./resilience.sh} ${toString duration}",
+            timeout=${toString (duration + 1100)},
+        ))
     except Exception:
         for command in [
+            "tail -60 /tmp/resilience.log; readlink -f /run/current-system",
             "net-box status",
             "ip -4 rule; ip -4 route; ip -n peer addr",
             "journalctl -b -u 'net-box-*' -u container@net-box --no-pager -n 80",
