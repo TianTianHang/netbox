@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Only run inside tests/vm.nix. The peer namespace is the entire test Internet.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "Integration failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 test -e /etc/net-box-ci-guest
 umask 077
 api=http://10.233.1.2:9090
@@ -88,8 +89,11 @@ for id in 1 2; do
   ip -n peer addr add "10.98.$id.1/24" dev "peer$id"
   ip -n peer link set "peer$id" up
 done
-ip netns exec peer python3 "$1" peer &
-python3 "$1" host &
+ip netns exec peer python3 "$1" peer > /tmp/peer.log 2>&1 &
+peer_pid=$!
+python3 "$1" host > /tmp/host.log 2>&1 &
+host_pid=$!
+trap 'kill "$peer_pid" "$host_pid" 2>/dev/null || true; cat /tmp/{peer,host}.log' EXIT
 eventually expect 192.0.2.1 get "$public"
 expect 192.0.2.1 get "$private"
 blocked "$protected"

@@ -56,7 +56,7 @@ pkgs.testers.runNixOSTest {
     machine.start()
     machine.wait_for_unit("multi-user.target")
     try:
-        machine.succeed("bash ${./integration.sh} ${./peer.py}", timeout=360)
+        print(machine.succeed("bash ${./integration.sh} ${./peer.py}", timeout=360))
     except Exception:
         for command in [
             "net-box status",
