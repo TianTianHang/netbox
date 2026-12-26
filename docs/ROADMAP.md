@@ -88,4 +88,29 @@ nix shell --inputs-from . nixpkgs#go nixpkgs#iproute2 nixpkgs#nftables \
   nixpkgs#wireguard-go nixpkgs#wireguard-tools -c bash tests/kernel.sh
 ```
 
-自动化覆盖上述 IPv4 场景。真实 Tailscale、EasyTier 控制面、物理网络切换和长时间稳定性仍需单独验收。
+自动化覆盖上述 IPv4 场景。真实 Tailscale、EasyTier 控制面、物理网络切换和实机长期运行仍需单独验收。
+
+### 长测与回滚验收
+
+`tests/integration.sh` 与 `tests/resilience.sh` **仅在一次性测试虚拟机中执行**。它们会操作网络、停止容器和切换系统配置。请在支持 KVM 的 x86_64 Linux 上，从仓库根目录运行以下封装。每次运行会写入当前目录的 `vm.log` 与 `resilience.log`，本地依次运行时请先保存需要保留的日志。
+
+```bash
+# 任选一种模式。vm 为 PR 短测，soak 为两小时长测
+bash tests/run-vm.sh vm tproxy
+bash tests/run-vm.sh vm tun
+bash tests/run-vm.sh soak tproxy
+bash tests/run-vm.sh soak tun
+```
+
+| 检查 | 判定条件 |
+| --- | --- |
+| PR 短测 | 故障阶段持续至少 60 秒，至少完成两次完整循环。 |
+| 定时或手动长测 | 每种模式至少 7200 秒、12 次完整循环、120 次资源采样。每轮恢复后安排约 4 分钟连续运行，间隔约 15 秒核对流量、DNS、转发与资源。 |
+| 连续故障注入 | 每轮断开主线、再断备线、先恢复备线、最后恢复主线。逐段验证报告、对端实际看到的 HTTP 与 SOCKS5 来源及私有 DNS。全断时验证私网超时。 |
+| 防泄漏 | 故障阶段后台持续请求私网和显式保护地址。无可用线路时请求可以失败，成功响应只能来自两条隧道之一。模拟公网对端对这两个目标地址的直达包计数应始终为零。 |
+| 资源与配置 | 采样检查 netboxd、sing-box 的 PID 和 sing-box 重载次数。两个进程合计 RSS 相对热身值增长超过 128 MiB 或打开的文件描述符增长超过 96 个时报错。阈值用于发现明显异常，不能证明没有缓慢泄漏。 |
+| 系统升级和回滚 | 在虚拟机内暂停主线并停容器，用 `nix-env --set` 创建系统代际，用 `switch-to-configuration test` 激活新增 TCP 18082 的配置，验证请求可达。随后用 `nix-env --rollback` 恢复原代际并重新激活，检查 18082 已撤销。两次切换后均校验运行中的系统路径、主线暂停意图、备线出口、原 TCP 和动态 UDP 映射、宿主默认路由和解析器。最后恢复主线。 |
+
+两个代际使用同一份 `flake.lock` 和 net-box 源码。该测试覆盖 NixOS 系统配置变更及回退，未覆盖跨发行版迁移、旧版二进制兼容性、引导器或重启选代。
+
+`net-box endurance` 计划每周日北京时间 03:17 触发（UTC 周六 19:17）。两个模式独立执行，超时上限各 180 分钟。长测不计入 PR 的 `net-box gate`。查看 Actions 任务摘要可见故障阶段时长、循环次数、采样峰值及后台请求统计。常规 VM 日志保留 7 天，长测日志保留 14 天。失败时先看 `vm.log` 中报错行和最后的采样，只有虚拟机测试成功构建后才会导出独立的 `resilience.log`。

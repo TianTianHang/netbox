@@ -72,6 +72,7 @@ pkgs.testers.runNixOSTest {
             "bash ${./integration.sh} ${./peer.py} ${./resilience.sh} ${toString duration}",
             timeout=${toString (duration + 1100)},
         ))
+        machine.copy_from_vm("/tmp/resilience.log")
     except Exception:
         for command in [
             "tail -60 /tmp/resilience.log; readlink -f /run/current-system",

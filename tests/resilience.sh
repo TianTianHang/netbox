@@ -33,6 +33,28 @@ sample() {
   check_guards
 }
 
+# Keep sending requests even while both paths are down. Failed connections
+# are expected at that point, but a response from the direct WAN never is.
+traffic() {
+  local url src ok=0 missed=0
+  while [[ ! -e /tmp/traffic.stop ]]; do
+    for url in "$private" "$protected"; do
+      if src=$(curl --noproxy '*' -fs --max-time 1 "$url"); then
+        [[ $src == 10.98.1.2 || $src == 10.98.2.2 ]] || {
+          echo "Unexpected egress $src for $url" >&2
+          return 1
+        }
+        ok=$((ok + 1))
+      else
+        missed=$((missed + 1))
+      fi
+    done
+    sleep 1
+  done
+  record "traffic ok=$ok unavailable=$missed"
+  (( ok > 0 ))
+}
+
 exercise_faults() {
   local duration=$1 start=$SECONDS cycle=0 initial pids warm_rss warm_fds next label
   initial=$(identity)
@@ -48,6 +70,8 @@ table inet sustained {
 }
 NFT
   sample
+  traffic &
+  traffic_pid=$!
   while (( cycle < 2 || SECONDS - start < duration )); do
     cycle=$((cycle + 1))
     record "cycle=$cycle losing primary"
@@ -65,18 +89,21 @@ NFT
     expect 10.98.1.2 get "$protected"
     sample
     # The long profile also exercises uninterrupted operation between faults.
-    if (( duration > 60 )); then
-      next=$((SECONDS + 240))
-      while (( SECONDS < next && SECONDS - start < duration )); do
-        sleep 15
-        label="steady-$cycle-$SECONDS"
-        expect 10.98.1.2 get "$private"
-        expect 10.98.1.2 get "$public"
-        expect 10.98.1.2 dns "$label.corp.test"
-        sample
-      done
-    fi
+    next=$((SECONDS + (duration > 60 ? 240 : 2)))
+    while (( SECONDS < next && SECONDS - start < duration )); do
+      sleep "$((duration > 60 ? 15 : 1))"
+      label="steady-$cycle-$SECONDS"
+      expect 10.98.1.2 get "$private"
+      expect 10.98.1.2 get "$public"
+      expect 10.98.1.2 dns "$label.corp.test"
+      sample
+    done
+    kill -0 "$traffic_pid"
   done
+  touch /tmp/traffic.stop
+  wait "$traffic_pid"
+  traffic_pid=
+  check_guards
   record "completed cycles=$cycle elapsed=$((SECONDS - start))s"
 }
 
@@ -97,7 +124,7 @@ activate_generation() {
 }
 
 upgrade_rollback() {
-  local profile=/nix/var/nix/profiles/system original upgrade
+  local profile=/nix/var/nix/profiles/system original upgrade rc=0
   original=$(readlink -f /run/current-system)
   upgrade=$(readlink -f "$original/specialisation/upgrade")
   [[ "$upgrade" != "$original" && -x "$upgrade/bin/switch-to-configuration" ]]
@@ -116,10 +143,9 @@ upgrade_rollback() {
   activate_generation "$original" rollback
   test ! -e /etc/net-box-ci-upgraded
   get "$api/api/v1/forwards" | jq -e 'all(.forwards[]; .listen_port != 18082)'
-  if get http://10.233.1.2:18082; then
-    echo "upgrade-only listener survived rollback" >&2
-    return 1
-  fi
+  # Require connection failure, not an HTTP error or a timeout.
+  get http://10.233.1.2:18082 || rc=$?
+  [[ $rc == 7 ]]
   net-box vpn primary on
   check_path primary 1 after-rollback
   check_guards

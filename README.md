@@ -521,9 +521,11 @@ curl -s -H "X-Net-Box: 1" -X DELETE "$BASE/api/v1/forwards?protocol=tcp&listen_p
 | Chromium console | 桌面与手机宽度下的控制台交互、API 写操作、断线保护与重连 |
 | Flake checks × 2 | x86_64 和 aarch64 原生构建宿主及容器，执行 Go 竞态检测、真实 sing-box 配置校验、LKL 防火墙测试与模块断言 |
 | Go vet and Linux network tests | 静态检查，在独立命名空间逐项执行 5 个特权测试，跳过或未匹配到测试也判失败 |
-| NixOS container × 2 | x86_64 KVM 虚拟机分别启动 TProxy 和 TUN，实测双 WireGuard 主备、Proxy over VPN、DNS、访问控制、端口转发及停机恢复 |
+| NixOS container × 2 | x86_64 KVM 虚拟机分别启动 TProxy 和 TUN，实测双 WireGuard 主备、Proxy over VPN、DNS、访问控制、端口转发、停机恢复、连续断线与 NixOS 配置升级回滚 |
 
 虚拟机内的对端、密钥、DNS 和 SOCKS5 服务均为临时测试设施。无需提供 VPN 凭据。在 Actions 中可下载 `go-coverage` 报告。浏览器或虚拟机测试失败时可查看 `browser-diagnostics` 或 `vm-*-log`。这些产物均保留 7 天。详见[集成测试说明](docs/ROADMAP.md#自动化集成测试)。
+
+[net-box endurance](.github/workflows/soak.yml) 在每周日北京时间 03:17 定时触发，也可在 Actions 中手动运行。两种模式并行，各持续至少两小时，最后执行系统配置升级和回滚。PR 使用同一套虚拟机和故障场景，缩短稳定性阶段。详见[长测与回滚验收](docs/ROADMAP.md#长测与回滚验收)。
 
 在仓库目录：
 

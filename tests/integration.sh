@@ -104,7 +104,13 @@ ip netns exec peer python3 "$1" peer > /tmp/peer.log 2>&1 &
 peer_pid=$!
 python3 "$1" host > /tmp/host.log 2>&1 &
 host_pid=$!
-trap 'kill "$peer_pid" "$host_pid" 2>/dev/null || true; cat /tmp/{peer,host}.log' EXIT
+traffic_pid=
+cleanup() {
+  if [[ -n $traffic_pid ]]; then kill "$traffic_pid" 2>/dev/null || true; fi
+  kill "$peer_pid" "$host_pid" 2>/dev/null || true
+  cat /tmp/{peer,host}.log
+}
+trap cleanup EXIT
 eventually expect 192.0.2.1 get "$public"
 expect 192.0.2.1 get "$private"
 blocked "$protected"
