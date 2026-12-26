@@ -302,7 +302,7 @@
                     [["ts.net"], [".ts.net"], "100.100.100.100"],
                     [["zt.local"], [".zt.local"], "100.100.100.100"]
                   ] and
-                  $dns.rules[3].inbound == ["dns-in"] and
+                  $dns.rules[3].inbound == ["dns-in", "dns-host"] and
                   $dns.rules[4].server == "fakeip"
                 ' "$cfg"
               done

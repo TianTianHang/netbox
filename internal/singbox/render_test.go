@@ -29,8 +29,8 @@ func TestRenderTproxyVsTunInbounds(t *testing.T) {
 	s.TransparentMode = "tproxy"
 	m := renderMap(t, s, nil, nil)
 	inb := m["inbounds"].([]any)
-	if len(inb) != 2 {
-		t.Fatalf("tproxy expected 2 inbounds, got %v", inb)
+	if len(inb) != 3 {
+		t.Fatalf("tproxy expected 3 inbounds, got %v", inb)
 	}
 	for _, i := range inb {
 		if i.(map[string]any)["type"] == "tun" {
@@ -41,12 +41,37 @@ func TestRenderTproxyVsTunInbounds(t *testing.T) {
 	s.TransparentMode = "tun"
 	m = renderMap(t, s, nil, nil)
 	inb = m["inbounds"].([]any)
-	if len(inb) != 3 {
-		t.Fatalf("tun expected 3 inbounds, got %v", inb)
+	if len(inb) != 4 {
+		t.Fatalf("tun expected 4 inbounds, got %v", inb)
 	}
-	tun := inb[2].(map[string]any)
+	tun := inb[3].(map[string]any)
 	if tun["type"] != "tun" || tun["interface_name"] != "nb-tun" || tun["auto_route"] != false {
 		t.Fatalf("unexpected tun inbound config: %v", tun)
+	}
+}
+
+func TestDNSListenerAddresses(t *testing.T) {
+	s := config.DefaultSettings()
+	s.LocalAddress = "10.233.9.2"
+	s.DNSPort = 5353
+	for _, mode := range []string{"tproxy", "tun"} {
+		s.TransparentMode = mode
+		doc := renderMap(t, s, nil, nil)
+		want := map[string]string{"dns-in": "127.0.0.1", "dns-host": s.LocalAddress}
+		for _, item := range doc["inbounds"].([]any) {
+			in := item.(map[string]any)
+			if in["type"] != "direct" {
+				continue
+			}
+			tag := in["tag"].(string)
+			if addr, ok := want[tag]; !ok || in["listen"] != addr || in["listen_port"] != float64(s.DNSPort) {
+				t.Fatalf("%s: unexpected DNS listener %v", mode, in)
+			}
+			delete(want, tag)
+		}
+		if len(want) != 0 {
+			t.Fatalf("%s: missing DNS listeners %v", mode, want)
+		}
 	}
 }
 
