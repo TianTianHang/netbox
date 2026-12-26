@@ -1,0 +1,41 @@
+name: net-box endurance
+
+on:
+  schedule:
+    # Sunday 03:17 Asia/Shanghai.
+    - cron: '17 19 * * 6'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: net-box-endurance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    name: Two-hour endurance (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [tproxy, tun]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: true
+      - name: Exercise sustained traffic, repeated failover and system rollback
+        run: bash tests/run-vm.sh soak ${{ matrix.mode }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: soak-${{ matrix.mode }}-log
+          path: |
+            vm.log
+            resilience.log
+          retention-days: 14

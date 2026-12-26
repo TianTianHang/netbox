@@ -751,7 +751,10 @@ async function refresh() {
     if (readController!==ctl) return;
     if (st.status!=='fulfilled') throw st.reason;
     if (!st.value?.sing_box || st.value.ok!==true) throw new Error('状态数据不完整');
-    statusData=st.value;
+    // The Go API reports TCP/UDP in uppercase. Forms and filters use lowercase.
+    statusData={...st.value,reverse_forwards:list(st.value.reverse_forwards).map(f=>({
+      ...f,protocol:f.protocol.toLowerCase()
+    }))};
     health=hz.value;
     offline=false;
     lastUpdate=new Date();

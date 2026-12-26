@@ -15,10 +15,12 @@
     {
       packages = forAllSystems (system:
         let pkgs = nixpkgs.legacyPackages.${system};
-            vm = mode: import ./tests/vm.nix { inherit pkgs mode; };
+            vm = mode: soak: import ./tests/vm.nix { inherit pkgs mode soak; };
         in {
-          vm-tproxy = vm "tproxy";
-          vm-tun = vm "tun";
+          vm-tproxy = vm "tproxy" false;
+          vm-tun = vm "tun" false;
+          soak-tproxy = vm "tproxy" true;
+          soak-tun = vm "tun" true;
           netboxd = mkNetboxd pkgs;
           default = self.packages.${system}.netboxd;
         });
@@ -32,6 +34,16 @@
       devShells = forAllSystems (system:
         let pkgs = nixpkgs.legacyPackages.${system};
         in {
+          browser = pkgs.mkShell {
+            packages = [
+              pkgs.go
+              pkgs.chromium
+              (pkgs.python3.withPackages (p: [ p.playwright ]))
+            ];
+            FONTCONFIG_FILE = pkgs.makeFontsConf {
+              fontDirectories = [ pkgs.dejavu_fonts pkgs.noto-fonts-cjk-sans ];
+            };
+          };
           default = pkgs.mkShell {
             packages = with pkgs; [
               go

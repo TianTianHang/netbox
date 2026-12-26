@@ -27,8 +27,8 @@ run_test() {
   echo '::endgroup::'
 }
 
-run_test plane TestLinuxPolicy
-run_test netwatch TestWatcherLiveNetlinkIntegration
-run_test dnsguard TestActivatedGuard
-run_test singbox TestInnerGuardLinuxPolicy
-run_test vpn TestWireGuardUserspaceRecovery
+test -s tests/kernel-cases.txt
+while read -r pkg name; do
+  [[ $pkg =~ ^[a-z]+$ && $name =~ ^Test[A-Za-z0-9_]+$ ]]
+  run_test "$pkg" "$name" </dev/null
+done < tests/kernel-cases.txt

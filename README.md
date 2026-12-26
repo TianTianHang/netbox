@@ -513,15 +513,19 @@ curl -s -H "X-Net-Box: 1" -X DELETE "$BASE/api/v1/forwards?protocol=tcp&listen_p
 
 ### 9.1 GitHub Actions 与本地验证
 
-[net-box CI](https://github.com/TianTianHang/netbox/actions/workflows/test.yml) 在每个 PR 和推送到 `main` 时运行，也可以在 Actions 页面手动触发。五个任务并行执行，任意一项失败都会让本次检查失败。
+[net-box CI](https://github.com/TianTianHang/netbox/actions/workflows/test.yml) 在 PR、合并队列（`merge_group`）和推送到 `main` 时运行，也可以在 Actions 页面手动触发。七个任务并行执行，随后由 `net-box gate` 汇总。任一任务失败、取消或跳过，汇总检查均不会通过。仓库如需强制拦截合并，可在分支规则中将 `net-box gate` 设为必需检查。
 
 | 任务 | 验证范围 |
 | --- | --- |
+| Workflow lint and Go coverage | actionlint、ShellCheck 错误检查、Go 单元测试和语句覆盖率，核对普通测试中跳过的用例 |
+| Chromium console | 桌面与手机宽度下的控制台交互、API 写操作、断线保护与重连 |
 | Flake checks × 2 | x86_64 和 aarch64 原生构建宿主及容器，执行 Go 竞态检测、真实 sing-box 配置校验、LKL 防火墙测试与模块断言 |
 | Go vet and Linux network tests | 静态检查，在独立命名空间逐项执行 5 个特权测试，跳过或未匹配到测试也判失败 |
-| NixOS container × 2 | x86_64 KVM 虚拟机分别启动 TProxy 和 TUN，实测双 WireGuard 主备、Proxy over VPN、DNS、访问控制、端口转发及停机恢复 |
+| NixOS container × 2 | x86_64 KVM 虚拟机分别启动 TProxy 和 TUN，实测双 WireGuard 主备、Proxy over VPN、DNS、访问控制、端口转发、停机恢复、连续断线与 NixOS 配置升级回滚 |
 
-虚拟机内的对端、密钥、DNS 和 SOCKS5 服务均为临时测试设施。无需提供 VPN 凭据。虚拟机失败时可在 Actions 下载对应的 `vm-*-log`，保留 7 天。详见[集成测试说明](docs/ROADMAP.md#自动化集成测试)。
+虚拟机内的对端、密钥、DNS 和 SOCKS5 服务均为临时测试设施。无需提供 VPN 凭据。在 Actions 中可下载 `go-coverage` 报告。浏览器或虚拟机测试失败时可查看 `browser-diagnostics` 或 `vm-*-log`。这些产物均保留 7 天。详见[集成测试说明](docs/ROADMAP.md#自动化集成测试)。
+
+[net-box endurance](.github/workflows/soak.yml) 在每周日北京时间 03:17 定时触发，也可在 Actions 中手动运行。两种模式并行，各持续至少两小时，最后执行系统配置升级和回滚。PR 使用同一套虚拟机和故障场景，缩短稳定性阶段。详见[长测与回滚验收](docs/ROADMAP.md#长测与回滚验收)。
 
 在仓库目录：
 

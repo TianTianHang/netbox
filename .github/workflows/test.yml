@@ -4,16 +4,60 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: net-box-${{ github.event.pull_request.number || github.ref }}
+  group: net-box-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  quality:
+    name: Workflow lint and Go coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Check workflows, scripts, tests and skip inventory
+        env:
+          QUALITY_REPORT: ${{ runner.temp }}/quality
+        run: |
+          nix shell --inputs-from . nixpkgs#go nixpkgs#sing-box nixpkgs#jq \
+            nixpkgs#actionlint nixpkgs#shellcheck -c bash tests/quality.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: go-coverage
+          path: ${{ runner.temp }}/quality
+          if-no-files-found: error
+          retention-days: 7
+
+  browser:
+    name: Chromium console (desktop and mobile)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Test the embedded console against the Go API
+        env:
+          BROWSER_REPORT: ${{ runner.temp }}/browser
+        run: nix develop --no-update-lock-file .#browser -c bash tests/browser.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: browser-diagnostics
+          path: ${{ runner.temp }}/browser
+          retention-days: 7
+
   flake:
     name: Flake checks (${{ matrix.runner }})
     strategy:
@@ -60,13 +104,31 @@ jobs:
         with:
           enable_kvm: true
       - name: Boot NixOS and exercise net-box in systemd-nspawn
-        run: |
-          test -c /dev/kvm
-          nix build --no-update-lock-file --no-link -L .#vm-${{ matrix.mode }} 2>&1 | tee vm.log
-        shell: bash
+        run: bash tests/run-vm.sh vm ${{ matrix.mode }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: ${{ !cancelled() }}
         with:
           name: vm-${{ matrix.mode }}-log
-          path: vm.log
+          path: |
+            vm.log
+            resilience.log
           retention-days: 7
+
+  gate:
+    name: net-box gate
+    if: always()
+    needs: [quality, browser, flake, kernel, vm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job and both matrix variants to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          {
+            echo '### net-box CI'
+            echo '| Job | Result |'
+            echo '| --- | --- |'
+            jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<< "$RESULTS"
+          } >> "$GITHUB_STEP_SUMMARY"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$RESULTS"
