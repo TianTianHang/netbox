@@ -136,6 +136,7 @@ JSON
 net-box reload
 check_path primary 1 initial
 expect 10.98.1.2 get "$protected"
+python3 "$1" reuse
 dns public.test | grep -E '^198\.(18|19)\.'
 baseline=$(identity)
 echo "Pausing and resuming a single managed VPN"

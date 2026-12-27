@@ -1,5 +1,6 @@
 """Isolated CI endpoints. The response identifies the actual tunnel source."""
 
+import http.client
 import socket
 import socketserver
 import sys
@@ -10,6 +11,7 @@ class HTTP(socketserver.StreamRequestHandler):
     def handle(self):
         # Health probes only open a connection. SOCKS clients send a greeting.
         self.connection.settimeout(5)
+        target = None
         first = self.rfile.read(1)
         if first == b"\x05":
             methods = self.rfile.read(self.rfile.read(1)[0])
@@ -19,7 +21,8 @@ class HTTP(socketserver.StreamRequestHandler):
             request = self.rfile.read(10)
             if request[:4] != b"\x05\x01\x00\x01":
                 return
-            if socket.inet_ntoa(request[4:8]) not in ("203.0.113.10", "203.0.113.11"):
+            target = socket.inet_ntoa(request[4:8])
+            if target not in ("203.0.113.10", "203.0.113.11"):
                 return
             if int.from_bytes(request[8:], "big") != 8080:
                 return
@@ -28,9 +31,33 @@ class HTTP(socketserver.StreamRequestHandler):
             first = self.rfile.read(1)
         if first != b"G":
             return
+        request_line = first + self.rfile.readline(4096)
         while self.rfile.readline(4096) not in (b"", b"\r\n"):
             pass
-        self.wfile.write(b"HTTP/1.0 200 OK\r\n\r\n" + self.client_address[0].encode())
+        body = self.client_address[0]
+        if target and request_line.startswith(b"GET /target "):
+            body = target
+        self.wfile.write(b"HTTP/1.0 200 OK\r\n\r\n" + body.encode())
+
+
+def check_reuse():
+    # A client may reuse the same local endpoint for different remote IPs.
+    # The peer reports the address from SOCKS CONNECT, independent of HTTP Host.
+    source = ("192.0.2.1", 24081)
+    for target in ("203.0.113.11", "203.0.113.10"):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conn:
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            conn.settimeout(3)
+            conn.bind(source)
+            print(f"TCP reuse {source} -> {target}:8080", flush=True)
+            conn.connect((target, 8080))
+            conn.sendall(b"GET /target HTTP/1.0\r\n\r\n")
+            with http.client.HTTPResponse(conn) as response:
+                response.begin()
+                actual = response.read().decode()
+                if response.status != 200 or actual != target:
+                    raise RuntimeError(f"expected SOCKS target {target}, got {actual}")
+    print("TCP source port reuse passed")
 
 
 class DNS(socketserver.BaseRequestHandler):
@@ -55,6 +82,9 @@ def serve(server, address, port, handler):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "reuse":
+        check_reuse()
+        sys.exit(0)
     if sys.argv[1] == "host":
         serve(socketserver.ThreadingTCPServer, "0.0.0.0", 18081, HTTP)
         serve(socketserver.UDPServer, "0.0.0.0", 18081, Echo)
