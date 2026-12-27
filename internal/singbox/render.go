@@ -338,9 +338,12 @@ func render(in RenderInput, overlay UserOverlay) ([]byte, []string, []string, er
 		},
 	}
 	if s.TransparentMode == "tun" {
+		// sing-tun v0.7.13's mixed/system TCP NAT keys only on the source
+		// endpoint. gVisor keeps flows to different destinations distinct.
 		inbounds = append(inbounds, map[string]any{
 			"type":           "tun",
 			"tag":            "tun-in",
+			"stack":          "gvisor",
 			"interface_name": "nb-tun",
 			"address":        []string{s.TunAddress},
 			"mtu":            1500,

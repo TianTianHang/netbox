@@ -54,6 +54,8 @@
 | 组网 TUN 设备（Tailscale / EasyTier / wireguard-go） | `CONFIG_TUN`（`/dev/net/tun`） | 模块已自动 bind mount `/dev/net/tun` 并开启 `enableTun = true` |
 | WireGuard 内核模式（`useUserspace = false`） | `CONFIG_WIREGUARD` | 缺失时设置 `services.net-box.vpn.wireguard.useUserspace = true` 使用内置打包的 `wireguard-go` |
 
+TUN 入口使用 sing-box 的 `gvisor` 协议栈，避免不同目标复用同一 TCP 源端口时发生连接冲突。仓库锁定的 nixpkgs 已启用 `with_gvisor`。自行替换 sing-box 时，可用 `sing-box version` 核对构建标签。默认的 TProxy 模式不依赖此标签。
+
 自查命令：
 
 ```bash
