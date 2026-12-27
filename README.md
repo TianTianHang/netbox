@@ -54,6 +54,8 @@
 | 组网 TUN 设备（Tailscale / EasyTier / wireguard-go） | `CONFIG_TUN`（`/dev/net/tun`） | 模块已自动 bind mount `/dev/net/tun` 并开启 `enableTun = true` |
 | WireGuard 内核模式（`useUserspace = false`） | `CONFIG_WIREGUARD` | 缺失时设置 `services.net-box.vpn.wireguard.useUserspace = true` 使用内置打包的 `wireguard-go` |
 
+仓库锁定的 sing-box 1.12.25 在 TUN 模式下会应用 [sing-tun 的 TCP 连接映射修复](https://github.com/SagerNet/sing-tun/commit/8caaa93f8de5697701c2e19ad39b92a17985828c)，允许同一源端口连接不同目标。首次构建可能需要重新编译 sing-box。TProxy 不受影响。使用其他版本或自行指定软件包时，请确认其包含等效修复。
+
 自查命令：
 
 ```bash

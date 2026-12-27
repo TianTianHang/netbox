@@ -293,6 +293,20 @@ in
   # Keep services.sing-box for user/group/CAP setup, but render & run exclusively from dataDir.
   services.sing-box = {
     enable = true;
+    # Backport SagerNet/sing-tun@8caaa93f8d for the pinned sing-tun v0.7.13.
+    # The system TCP stack must distinguish destinations sharing a source port.
+    package = lib.mkIf (!isTproxy && pkgs.sing-box.version == "1.12.25") (lib.mkDefault (
+      pkgs.sing-box.overrideAttrs (old: {
+        postConfigure = (old.postConfigure or "") + ''
+          nat=vendor/github.com/sagernet/sing-tun/stack_system_nat.go
+          chmod u+w "$(dirname "$nat")" "$nat"
+          substituteInPlace "$nat" \
+            --replace-fail 'map[netip.AddrPort]uint16' 'map[[2]netip.AddrPort]uint16' \
+            --replace-fail 'n.addrMap[source]' 'n.addrMap[[2]netip.AddrPort{source, destination}]' \
+            --replace-fail 'delete(n.addrMap, session.Source)' 'delete(n.addrMap, [2]netip.AddrPort{session.Source, session.Destination})'
+        '';
+      })
+    ));
     settings = lib.mkForce { };
   };
 
