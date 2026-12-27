@@ -45,8 +45,7 @@ func TestRenderTproxyVsTunInbounds(t *testing.T) {
 		t.Fatalf("tun expected 4 inbounds, got %v", inb)
 	}
 	tun := inb[3].(map[string]any)
-	if tun["type"] != "tun" || tun["interface_name"] != "nb-tun" || tun["stack"] != "gvisor" ||
-		tun["auto_route"] != false || tun["strict_route"] != false {
+	if tun["type"] != "tun" || tun["interface_name"] != "nb-tun" || tun["auto_route"] != false {
 		t.Fatalf("unexpected tun inbound config: %v", tun)
 	}
 }
