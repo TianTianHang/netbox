@@ -80,7 +80,7 @@ class Relay(socketserver.StreamRequestHandler):
                 if not line:
                     return
                 origin.sendall(line)
-                if line == b"\\r\\n":
+                if line == b"\r\n":
                     break
             while data := origin.recv(4096):
                 self.wfile.write(data)
