@@ -60,6 +60,33 @@ def check_reuse():
     print("TCP source port reuse passed")
 
 
+class Relay(socketserver.StreamRequestHandler):
+    """Only accept one SOCKS5 destination, reachable on an isolated veth."""
+    def handle(self):
+        self.connection.settimeout(5)
+        if self.client_address[0] != "10.98.1.2":
+            return
+        if self.rfile.read(3) != bytes.fromhex("050100"):
+            return
+        self.wfile.write(bytes.fromhex("0500"))
+        address = socket.inet_aton("203.0.113.14") + (8080).to_bytes(2, "big")
+        if self.rfile.read(10) != bytes.fromhex("05010001") + address:
+            return
+        with socket.create_connection(("203.0.113.14", 8080), timeout=3) as origin:
+            self.wfile.write(bytes.fromhex("05000001") + bytes(6))
+            # This test only issues HTTP GET without a request body.
+            for _ in range(64):
+                line = self.rfile.readline(4096)
+                if not line:
+                    return
+                origin.sendall(line)
+                if line == b"\\r\\n":
+                    break
+            while data := origin.recv(4096):
+                self.wfile.write(data)
+            print(f"SOCKS CONNECT from {self.client_address[0]} to 203.0.113.14:8080", flush=True)
+
+
 class DNS(socketserver.BaseRequestHandler):
     def handle(self):
         data, sock = self.request
@@ -85,7 +112,11 @@ if __name__ == "__main__":
     if sys.argv[1] == "reuse":
         check_reuse()
         sys.exit(0)
-    if sys.argv[1] == "host":
+    if sys.argv[1] == "relay":
+        serve(socketserver.ThreadingTCPServer, "10.43.0.1", 1081, Relay)
+    elif sys.argv[1] == "origin":
+        serve(socketserver.ThreadingTCPServer, "203.0.113.14", 8080, HTTP)
+    elif sys.argv[1] == "host":
         serve(socketserver.ThreadingTCPServer, "0.0.0.0", 18081, HTTP)
         serve(socketserver.UDPServer, "0.0.0.0", 18081, Echo)
     else:

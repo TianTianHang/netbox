@@ -129,6 +129,81 @@ get -H 'X-Net-Box: 1' -H 'Content-Type: application/json' \
   -d '{"protocol":"udp","listen_port":18080,"host_port":18081}' "$api/api/v1/forwards"
 udp_forward
 
+echo "Proxy over VPN: primary-only SOCKS5 endpoint and separate HTTP origin"
+ip netns add origin
+ip -n origin link set lo up
+ip -n peer addr add 10.43.0.1/32 dev lo
+ip -n peer link add relay0 type veth peer name origin0 netns origin
+ip -n peer addr add 203.0.113.13/30 dev relay0
+ip -n peer link set relay0 up
+ip -n origin addr add 203.0.113.14/30 dev origin0
+ip -n origin link set origin0 up
+ip route add 10.43.0.1/32 via 192.0.2.2
+ip route add 203.0.113.14/32 via 192.0.2.2
+ip netns exec origin python3 "$1" origin >/tmp/origin.log 2>&1 &
+origin_pid=$!
+ip netns exec peer python3 "$1" relay >/tmp/relay.log 2>&1 &
+relay_pid=$!
+ip netns exec peer nft -f - <<'NFT'
+table inet relay_guard {
+  chain ingress {
+    type filter hook prerouting priority raw; policy accept;
+    iifname != "peer1" ip daddr 10.43.0.1 tcp dport 1081 counter drop
+    ip daddr 203.0.113.14 tcp dport 8080 counter drop
+  }
+}
+NFT
+origin_url=http://203.0.113.14:8080
+relay_route() {
+  get "$api/api/v1/summary" | grep -F "L3: 10.43.0.1/32 -> $1"
+}
+relay_unavailable() {
+  local rc=0
+  get "$origin_url" >/dev/null || rc=$?
+  case "$rc" in
+    7|28|52|56) echo "Proxy over VPN: request failed as expected (curl $rc)" ;;
+    *) echo "Unexpected curl status $rc"; return 1 ;;
+  esac
+}
+cat > "$data/sing-box/outbounds.json" <<'JSON'
+{"outbounds":[{"type":"socks","tag":"private-relay","server":"10.43.0.1","server_port":1081,"version":"5"}],"final":"private-relay"}
+JSON
+net-box reload
+eventually relay_route primary
+eventually expect 203.0.113.13 get "$origin_url"
+relay_baseline=$(identity)
+echo "Proxy over VPN: origin saw relay 203.0.113.13, disabling SOCKS only"
+ip netns exec peer nft -f - <<'NFT'
+table inet relay_fault {
+  chain input {
+    type filter hook input priority filter; policy accept;
+    iifname "peer1" ip daddr 10.43.0.1 tcp dport 1081 counter reject with tcp reset
+  }
+}
+NFT
+relay_unavailable
+ip netns exec peer nft list chain inet relay_fault input | grep -E 'counter packets [1-9]'
+relay_route primary
+expect 10.98.1.2 get "$private"
+ip netns exec peer nft delete table inet relay_fault
+expect 203.0.113.13 get "$origin_url"
+echo "Proxy over VPN: relay recovered, cutting primary WireGuard"
+ip -n peer link set peer1 down
+eventually active backup
+eventually relay_route blocked
+expect 10.98.2.2 get "$private"
+relay_unavailable
+ip -n peer link set peer1 up
+eventually relay_route primary
+eventually expect 203.0.113.13 get "$origin_url"
+expect "$relay_baseline" identity
+ip netns exec peer nft list chain inet relay_guard ingress | tee /tmp/relay.guard
+expect 2 grep -c 'counter packets 0 bytes 0' /tmp/relay.guard
+cat /tmp/relay.log
+echo "Proxy over VPN passed: primary-only, relay outage, VPN outage, recovery and zero bypass"
+kill "$origin_pid" "$relay_pid"
+ip netns exec peer nft delete table inet relay_guard
+
 echo "Loading a test SOCKS5 upstream behind the tunnels"
 cat > "$data/sing-box/outbounds.json" <<'JSON'
 {"outbounds":[{"type":"socks","tag":"test","server":"10.42.0.1","server_port":1080,"version":"5"}],"final":"test"}

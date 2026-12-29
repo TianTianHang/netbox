@@ -4,7 +4,7 @@ let
   # The peer keys are created at boot by the guest, never by the Nix build.
   tunnel = id: {
     interfacePrefixes = [ "wg${id}" ];
-    staticCIDRs = [ "10.42.0.0/24" ];
+    staticCIDRs = [ "10.42.0.0/24" ] ++ pkgs.lib.optional (id == "1") "10.43.0.1/32";
     unit = {
       path = [ pkgs.iproute2 pkgs.wireguard-tools ];
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
@@ -12,7 +12,7 @@ let
         cd /var/lib/net-box/wireguard
         ip link add wg${id} type wireguard
         wg set wg${id} private-key client${id} peer "$(cat peer${id}.pub)" \
-          endpoint 10.233.1.1:5182${id} allowed-ips 10.42.0.0/24
+          endpoint 10.233.1.1:5182${id} allowed-ips 10.42.0.0/24${pkgs.lib.optionalString (id == "1") ",10.43.0.1/32"}
         ip addr add 10.98.${id}.2/24 dev wg${id}
         ip link set wg${id} up
       '';
@@ -51,9 +51,11 @@ pkgs.testers.runNixOSTest {
         { protocol = "tcp"; listenPort = 18080; hostPort = 18081; }
       ];
       routing = {
-        protectedCIDRs = [ "203.0.113.11/32" ];
+        protectedCIDRs = [ "203.0.113.11/32" "203.0.113.14/32" ];
+        priorities."10.43.0.1/32" = [ "primary" ];
         priorities."10.42.0.0/24" = [ "primary" "backup" ];
         probes = {
+          "primary@10.43.0.1/32" = "10.43.0.1:8080";
           primary = "10.42.0.1:8080";
           backup = "10.42.0.1:8080";
         };
@@ -76,7 +78,7 @@ pkgs.testers.runNixOSTest {
     except Exception:
         for command in [
             "tail -60 /tmp/resilience.log; readlink -f /run/current-system",
-            "net-box status",
+            "net-box status; cat /tmp/relay.log; ip netns exec peer nft list ruleset",
             "ip -4 rule; ip -4 route; ip -n peer addr",
             "journalctl -b -u 'net-box-*' -u container@net-box --no-pager -n 80",
             "journalctl -M net-box -b --no-pager -n 120",
